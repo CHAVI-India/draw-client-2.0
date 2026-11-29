@@ -32,6 +32,8 @@ from .models import (
     ExpandSubtractRuleConfig,
     IntensityRange,
     IntensityRuleConfig,
+    LatticeRodsRuleConfig,
+    LatticeSphereRuleConfig,
     MarginRuleConfig,
     OverlapOther,
     OverlapRuleConfig,
@@ -849,6 +851,8 @@ def _describe_rule_source(rule) -> str:
             "CROP": "crop_config", "RING": "ring_config", "OVERLAP": "overlap_config",
             "EXPAND_SUBTRACT": "expand_subtract_config",
             "AVOID_MARGIN": "avoid_margin_config",
+            "LATTICE_SPHERE": "lattice_sphere_config",
+            "LATTICE_RODS": "lattice_rods_config",
         }.get(rt)
         if accessor:
             cfg = getattr(rule, accessor, None)
@@ -1077,6 +1081,45 @@ def _duplicate_rule(pipeline, rule):
             margin_p_mm=old_config.margin_p_mm,
             margin_h_mm=old_config.margin_h_mm,
             margin_f_mm=old_config.margin_f_mm,
+        )
+    elif rule.rule_type == "LATTICE_SPHERE":
+        old_config = rule.lattice_sphere_config
+        LatticeSphereRuleConfig.objects.create(
+            pipeline_rule=rule,
+            source=old_config.source,
+            pattern=old_config.pattern,
+            radius_mm=old_config.radius_mm,
+            spacing_mm=old_config.spacing_mm,
+            x_shift_mm=old_config.x_shift_mm,
+            y_shift_mm=old_config.y_shift_mm,
+            lateral_spacing_factor=old_config.lateral_spacing_factor,
+            full_sphere_pct=old_config.full_sphere_pct,
+            create_voids=old_config.create_voids,
+            optimize_high_spheres=old_config.optimize_high_spheres,
+            optimize_seed=old_config.optimize_seed,
+            optimize_coarse=old_config.optimize_coarse,
+            optimize_fine=old_config.optimize_fine,
+            optimize_time_fast_s=old_config.optimize_time_fast_s,
+            optimize_time_final_s=old_config.optimize_time_final_s,
+            full_shell_only=old_config.full_shell_only,
+        )
+    elif rule.rule_type == "LATTICE_RODS":
+        old_config = rule.lattice_rods_config
+        LatticeRodsRuleConfig.objects.create(
+            pipeline_rule=rule,
+            source=old_config.source,
+            radius_mm=old_config.radius_mm,
+            spacing_x_mm=old_config.spacing_x_mm,
+            spacing_y_mm=old_config.spacing_y_mm,
+            offset_x_mm=old_config.offset_x_mm,
+            offset_y_mm=old_config.offset_y_mm,
+            tilt_x_deg=old_config.tilt_x_deg,
+            tilt_y_deg=old_config.tilt_y_deg,
+            center_x_mm=old_config.center_x_mm,
+            center_y_mm=old_config.center_y_mm,
+            z_start=old_config.z_start,
+            z_end=old_config.z_end,
+            create_inverse=old_config.create_inverse,
         )
 
 
@@ -1331,6 +1374,11 @@ def _collect_rule_structure_names(rule):
                 names.add(config.source)
             if config.avoid:
                 names.add(config.avoid)
+    elif rule.rule_type in ("LATTICE_SPHERE", "LATTICE_RODS"):
+        accessor = "lattice_sphere_config" if rule.rule_type == "LATTICE_SPHERE" else "lattice_rods_config"
+        config = getattr(rule, accessor, None)
+        if config and config.source:
+            names.add(config.source)
     return names
 
 

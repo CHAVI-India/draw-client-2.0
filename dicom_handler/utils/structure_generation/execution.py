@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import SimpleITK as sitk
 
-from . import advanced_operations, operations
+from . import advanced_operations, operations, sfert
 from .operation_catalog import VARIANT_ANISO, get_operation, resolve_operation_id
 
 # The six patient-anatomical directions used by the canonical
@@ -331,6 +331,90 @@ def _h_intensity_range(roles, params, image=None):
     return intensity_range_segmentation(image, ranges, seed_mask=seed, boundary_mask=boundary)
 
 
+# ---------------------------------------------------------------------------
+# SFRT lattice handlers ("Lattice Sphere" / "Lattice Rods")
+#
+# Coordinates-first: sfert computes candidate centres, optimises placement
+# (EDT fit + MILP high-set + shift search), then rasterises once. The five
+# sphere ops share ONE cached placement (keyed by source mask + normalised
+# params) so the expensive optimizer runs exactly once; the aux ops reuse it.
+# ---------------------------------------------------------------------------
+
+
+def _sfert_sphere_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalise the Lattice-Sphere params to a fixed key set + defaults.
+
+    All five sphere ops pass through this so they produce byte-identical param
+    dicts and therefore hit the same sfert placement cache entry.
+    """
+    p = params or {}
+    return {
+        "pattern": str(p.get("pattern", "HCP") or "HCP").upper(),
+        "radius_mm": float(p["radius_mm"]),
+        "spacing_mm": float(p["spacing_mm"]),
+        "lateral_spacing_factor": float(p.get("lateral_spacing_factor", 1.0) or 1.0),
+        "x_shift_mm": float(p.get("x_shift_mm", 0.0) or 0.0),
+        "y_shift_mm": float(p.get("y_shift_mm", 0.0) or 0.0),
+        "full_sphere_pct": float(p.get("full_sphere_pct", 100.0) or 100.0),
+        "optimize_high_spheres": bool(p.get("optimize_high_spheres", True)),
+        "optimize_seed": int(p.get("optimize_seed", 0) or 0),
+        "optimize_coarse": int(p.get("optimize_coarse", 30) or 0),
+        "optimize_fine": int(p.get("optimize_fine", 15) or 0),
+        "optimize_time_fast_s": float(p.get("optimize_time_fast_s", 5.0) or 5.0),
+        "optimize_time_final_s": float(p.get("optimize_time_final_s", 60.0) or 60.0),
+        "full_shell_only": bool(p.get("full_shell_only", True)),
+    }
+
+
+def _h_lattice_sphere(roles, params, image=None):
+    source = _single(roles, "source", "lattice_sphere")
+    all_m, _, _ = sfert.sphere_masks(source, _sfert_sphere_params(params))
+    return all_m
+
+
+def _h_lattice_high(roles, params, image=None):
+    source = _single(roles, "source", "lattice_high")
+    _, high, _ = sfert.sphere_masks(source, _sfert_sphere_params(params))
+    return high
+
+
+def _h_lattice_low(roles, params, image=None):
+    source = _single(roles, "source", "lattice_low")
+    _, _, low = sfert.sphere_masks(source, _sfert_sphere_params(params))
+    return low
+
+
+def _h_lattice_voids(roles, params, image=None):
+    source = _single(roles, "source", "lattice_voids")
+    voids, _ = sfert.void_masks(source, _sfert_sphere_params(params))
+    return voids
+
+
+def _h_lattice_core_voids(roles, params, image=None):
+    source = _single(roles, "source", "lattice_core_voids")
+    _, core = sfert.void_masks(source, _sfert_sphere_params(params))
+    return core
+
+
+def _h_lattice_rods(roles, params, image=None):
+    source = _single(roles, "source", "lattice_rods")
+    p = params or {}
+    return sfert.lattice_rods(
+        source,
+        radius_mm=float(p["radius_mm"]),
+        spacing_x_mm=float(p["spacing_x_mm"]),
+        spacing_y_mm=float(p["spacing_y_mm"]),
+        offset_x_mm=float(p.get("offset_x_mm", 0.0) or 0.0),
+        offset_y_mm=float(p.get("offset_y_mm", 0.0) or 0.0),
+        tilt_x_deg=float(p.get("tilt_x_deg", 0.0) or 0.0),
+        tilt_y_deg=float(p.get("tilt_y_deg", 0.0) or 0.0),
+        z_start_mm=p.get("z_start"),
+        z_end_mm=p.get("z_end"),
+        center_x_mm=p.get("center_x_mm"),
+        center_y_mm=p.get("center_y_mm"),
+    )
+
+
 _HANDLERS = {
     "margin": _h_margin,
     "union": _h_union,
@@ -351,6 +435,12 @@ _HANDLERS = {
     "close_gaps": _h_close_gaps,
     "remove_protrusions": _h_remove_protrusions,
     "intensity_range": _h_intensity_range,
+    "lattice_sphere": _h_lattice_sphere,
+    "lattice_high": _h_lattice_high,
+    "lattice_low": _h_lattice_low,
+    "lattice_voids": _h_lattice_voids,
+    "lattice_core_voids": _h_lattice_core_voids,
+    "lattice_rods": _h_lattice_rods,
 }
 
 

@@ -11,6 +11,8 @@ from .utils.validators import (
     validate_crop_rule,
     validate_expand_subtract_rule,
     validate_intensity_rule,
+    validate_lattice_rods_rule,
+    validate_lattice_sphere_rule,
     validate_margin_rule,
     validate_overlap_rule,
     validate_ring_rule,
@@ -66,6 +68,8 @@ class PipelineRule(models.Model):
         ("OVERLAP", "Overlap"),
         ("EXPAND_SUBTRACT", "Expand & Subtract"),
         ("AVOID_MARGIN", "Avoid with Margin"),
+        ("LATTICE_SPHERE", "Lattice Sphere (SFRT)"),
+        ("LATTICE_RODS", "Lattice Rods (SFRT)"),
         ("EMPTY", "Create empty ROI"),
     ]
 
@@ -164,6 +168,10 @@ class PipelineRule(models.Model):
             validate_expand_subtract_rule(self)
         elif self.rule_type == "AVOID_MARGIN":
             validate_avoid_margin_rule(self)
+        elif self.rule_type == "LATTICE_SPHERE":
+            validate_lattice_sphere_rule(self)
+        elif self.rule_type == "LATTICE_RODS":
+            validate_lattice_rods_rule(self)
 
     def __str__(self):
         return f"{self.order}. {self.name} ({self.rule_type})"
@@ -581,6 +589,83 @@ class AvoidMarginRuleConfig(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class LatticeSphereRuleConfig(models.Model):
+    """Configuration for a LATTICE_SPHERE rule (SFRT Lattice Sphere).
+
+    Fills ``source`` with a close-packed lattice of spheres. The optimizer
+    (MILP high-set + lattice-shift search, §6.11) is ON by default; the
+    auxiliary outputs (high/low/voids/core) are derived from the rule's
+    ``name`` (see SFRT_INTEGRATION_PLAN §6.4).
+    """
+
+    PATTERN_CHOICES = [
+        ("HCP", "Hexagonal close-packed (default)"),
+        ("SCP", "Simple cubic"),
+        ("AC", "Alternating cubic (FCC checkerboard)"),
+    ]
+
+    pipeline_rule = models.OneToOneField(
+        PipelineRule,
+        on_delete=models.CASCADE,
+        related_name="lattice_sphere_config",
+        limit_choices_to={"rule_type": "LATTICE_SPHERE"},
+    )
+    source = models.CharField(max_length=256)
+    pattern = models.CharField(max_length=8, choices=PATTERN_CHOICES, default="HCP")
+    radius_mm = models.FloatField()
+    spacing_mm = models.FloatField()
+    x_shift_mm = models.FloatField(default=0.0)
+    y_shift_mm = models.FloatField(default=0.0)
+    lateral_spacing_factor = models.FloatField(default=1.0)
+    # "Allow partial spheres" threshold (C# VThresh): 100 = full spheres only.
+    full_sphere_pct = models.FloatField(default=100.0)
+    # Aux-void outputs (single {name}_Voids structure + optional _CoreVoid).
+    create_voids = models.BooleanField(default=True)
+    # Optimizer block (§6.11).
+    optimize_high_spheres = models.BooleanField(default=True)
+    optimize_seed = models.PositiveIntegerField(default=0)
+    optimize_coarse = models.PositiveIntegerField(default=30)
+    optimize_fine = models.PositiveIntegerField(default=15)
+    optimize_time_fast_s = models.FloatField(default=1.0)
+    optimize_time_final_s = models.FloatField(default=30.0)
+    full_shell_only = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class LatticeRodsRuleConfig(models.Model):
+    """Configuration for a LATTICE_RODS rule (SFRT Lattice Rods).
+
+    Fills ``source`` with a 2D grid of (optionally tilted) cylindrical rods.
+    ``center_x/y_mm`` / ``z_start`` / ``z_end`` are auto (source-derived) when
+    null. ``create_inverse`` adds the aux ROI ``source - rods``.
+    """
+
+    pipeline_rule = models.OneToOneField(
+        PipelineRule,
+        on_delete=models.CASCADE,
+        related_name="lattice_rods_config",
+        limit_choices_to={"rule_type": "LATTICE_RODS"},
+    )
+    source = models.CharField(max_length=256)
+    radius_mm = models.FloatField(default=10.0)
+    spacing_x_mm = models.FloatField(default=30.0)
+    spacing_y_mm = models.FloatField(default=30.0)
+    offset_x_mm = models.FloatField(default=0.0)
+    offset_y_mm = models.FloatField(default=0.0)
+    tilt_x_deg = models.FloatField(default=0.0)
+    tilt_y_deg = models.FloatField(default=0.0)
+    # Isocentre override; null => in-plane centroid of ``source``.
+    center_x_mm = models.FloatField(null=True, blank=True)
+    center_y_mm = models.FloatField(null=True, blank=True)
+    # Slice range override (image slice indices); null => source z-extent.
+    z_start = models.IntegerField(null=True, blank=True)
+    z_end = models.IntegerField(null=True, blank=True)
+    create_inverse = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class SegmentationJob(models.Model):
     """Tracks execution of a pipeline on a specific RTStruct."""
 
@@ -691,6 +776,15 @@ class RuleStep(models.Model):
         null=True,
         blank=True,
         help_text="ROI name actually written (may carry a dedup suffix).",
+    )
+    extra_output_roi_names = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Auxiliary ROI names written by this rule (SFRT Lattice Sphere/Rods "
+            "high/low/voids/core/inverse). Unioned into the job's created_rois "
+            "so they are registered UNAPPROVED."
+        ),
     )
     error = models.TextField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)

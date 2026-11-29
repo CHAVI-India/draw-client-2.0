@@ -301,3 +301,76 @@ def validate_avoid_margin_rule(rule):
             raise ValidationError(
                 {f: "Anisotropic avoid with margin requires this value." for f in missing}
             )
+
+
+# Lattice patterns supported by the SFRT "Lattice Sphere" rule.
+LATTICE_PATTERNS = {"HCP", "SCP", "AC"}
+
+
+def validate_lattice_sphere_rule(rule):
+    """Validate a LATTICE_SPHERE rule (SFRT Lattice Sphere)."""
+    try:
+        config = rule.lattice_sphere_config
+    except Exception:
+        return
+
+    if not config.source:
+        raise ValidationError({"source": "Source structure is required."})
+
+    if (config.pattern or "").upper() not in LATTICE_PATTERNS:
+        raise ValidationError({"pattern": f"Pattern must be one of {sorted(LATTICE_PATTERNS)}."})
+
+    if config.radius_mm is None or config.radius_mm <= 0:
+        raise ValidationError({"radius_mm": "Sphere radius must be > 0 mm."})
+    if config.spacing_mm is None or config.spacing_mm <= 0:
+        raise ValidationError({"spacing_mm": "Lattice spacing must be > 0 mm."})
+
+    # C# constraint: radius <= spacing / 2 (spheres may at most touch at the
+    # base lateral pitch).
+    if config.radius_mm > config.spacing_mm / 2.0 + 1e-9:
+        raise ValidationError(
+            {"radius_mm": "Sphere radius must be <= spacing / 2 (spheres would overlap)."}
+        )
+
+    if config.lateral_spacing_factor is not None and config.lateral_spacing_factor <= 0:
+        raise ValidationError({"lateral_spacing_factor": "Lateral spacing factor must be > 0."})
+
+    if config.full_sphere_pct is not None and not (0.0 <= config.full_sphere_pct <= 100.0):
+        raise ValidationError({"full_sphere_pct": "Full-sphere threshold must be 0-100 %."})
+
+    for field in ("optimize_seed", "optimize_coarse", "optimize_fine"):
+        v = getattr(config, field)
+        if v is not None and v < 0:
+            raise ValidationError({field: f"{field} must be >= 0."})
+    for field in ("optimize_time_fast_s", "optimize_time_final_s"):
+        v = getattr(config, field)
+        if v is not None and v < 0:
+            raise ValidationError({field: f"{field} must be >= 0 s."})
+
+
+def validate_lattice_rods_rule(rule):
+    """Validate a LATTICE_RODS rule (SFRT Lattice Rods)."""
+    try:
+        config = rule.lattice_rods_config
+    except Exception:
+        return
+
+    if not config.source:
+        raise ValidationError({"source": "Source structure is required."})
+
+    if config.radius_mm is None or config.radius_mm <= 0:
+        raise ValidationError({"radius_mm": "Rod radius must be > 0 mm."})
+    if config.spacing_x_mm is None or config.spacing_x_mm <= 0:
+        raise ValidationError({"spacing_x_mm": "Spacing X must be > 0 mm."})
+    if config.spacing_y_mm is None or config.spacing_y_mm <= 0:
+        raise ValidationError({"spacing_y_mm": "Spacing Y must be > 0 mm."})
+
+    # Explicit z-range, if given, must be ordered.
+    if config.z_start is not None and config.z_end is not None and config.z_start > config.z_end:
+        raise ValidationError({"z_start": "Z start must be <= Z end."})
+
+    # Rod-axis tilt must stay away from vertical (|tilt| < 90 deg).
+    for field in ("tilt_x_deg", "tilt_y_deg"):
+        v = getattr(config, field)
+        if v is not None and abs(v) >= 90.0:
+            raise ValidationError({field: "Rod tilt must be < 90 degrees."})

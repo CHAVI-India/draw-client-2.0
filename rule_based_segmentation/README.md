@@ -115,6 +115,87 @@ operation_catalog.py`.
 A running-result op (`crop_to_boundary`, any cleanup) cannot be the first op in a
 chain — synthesis raises `LegacySynthesisError` if it has no predecessor.
 
+## Lattice (SFRT) rule types
+
+Two rule types create high-dose *lattice* structures inside a source ROI (a
+single PTV). They are a clean Python re-implementation of the algorithms in the
+Varian **MAAS‑SFRThelper** Eclipse add‑in (see *Attribution* below). Geometry
+runs on SimpleITK binary masks (numpy / scipy); no ESAPI is involved.
+
+Both are **author‑driven only** (they have no legacy `roi_generation_logic`
+equivalent, so task2 synthesis does not emit them).
+
+### `LATTICE_SPHERE` — Lattice Sphere (SFRT)
+
+Fills the source with a 3D lattice of equal‑radius spheres. All accepted spheres
+form the primary output; an optional MILP + lattice‑shift search splits them into
+`{name}_High` / `{name}_Low`; optional void (valley) spheres form
+`{name}_Voids`.
+
+Parameters (see `LatticeSphereRuleConfig`):
+
+| field | meaning |
+|---|---|
+| `source` | source ROI (a single PTV). |
+| `pattern` | `HCP` (default, 12 neighbours), `SCP` (6), `AC` (FCC checkerboard, 12). |
+| `radius_mm`, `spacing_mm` | sphere radius and lattice spacing (mm). `radius ≤ spacing/2` is validated (spheres may not overlap). |
+| `x_shift_mm`, `y_shift_mm`, `lateral_spacing_factor` | manual lattice placement (X/Y shift, X/Y lateral factor). |
+| `full_sphere_pct` | a sphere is kept only if ≥ this % of its area is inside the source (the EDT fit test). |
+| `create_voids` | always on (no UI toggle): void (valley) spheres are attempted and `{name}_Voids` is written when the spheres are not touching (spacing > 2·radius). |
+| `optimize_high_spheres` + optimizer block | run the MILP max‑independent‑set + shift search and emit `{name}_High` / `{name}_Low` (on when spheres touch). |
+
+`{name}_CoreVoid` (the central void in each 4‑sphere tetrahedron, pattern ≥ 3) is
+emitted when the spacing is large enough; it is derived from the voids by a
+sphere‑intersection (not a fixed radius).
+
+### `LATTICE_RODS` — Lattice Rods (SFRT)
+
+Fills the source with a rectangular grid of cylindrical rods (straight, or tilted
+about X/Y by `tilt_x_deg` / `tilt_y_deg`). The primary output is the union of the
+rods; an optional `{name}_Inverse` is the source minus the rods.
+
+Parameters (see `LatticeRodsRuleConfig`): `source`, `radius_mm`, `spacing_x_mm`,
+`spacing_y_mm`, `offset_x_mm`/`offset_y_mm`, `tilt_x_deg`/`tilt_y_deg`, and
+auto‑centering (`center_x_mm`/`center_y_mm`/`z_start`/`z_end` — blank = auto),
+`create_inverse`.
+
+### Auxiliary ROIs & the run summary
+
+A Lattice rule always writes **independent ROIs** derived from its name — the
+primary (`{name}`, all spheres / the rods) plus the non‑empty auxiliaries
+(`{name}_High` / `{name}_Low` for a Lattice Sphere with the optimizer on,
+`{name}_Voids` / `{name}_CoreVoid` where the spacing leaves gaps, and
+`{name}_Inverse` for Lattice Rods). The engine writes only the non‑empty ones.
+
+**Colours are triadic.** The user picks a single *base* colour in the UI; the
+engine derives the derived ROIs' colours from a triadic scheme (the base hue
+rotated +120° for High / Inverse and +240° for Low; void / core‑void ROIs use a
+neutral grey). The UI previews the triad as live swatches, and
+`sfert.triadic_rgb` / `sfert.lattice_aux_color` compute it so the preview always
+matches what is written. All Lattice ROIs are typed **PTV**.
+
+**UI simplification.** For Lattice rules the editor hides the *Output Action*
+and *ROI Type* pickers (fixed to *Create new ROI* / *PTV*) and drops the
+*create‑voids* toggle (voids are always attempted). The X/Y shifts and lateral
+spacing factor sit in a collapsed *Advanced placement* section, and the
+optimizer parameters sit in a collapsed *Optimizer settings* section; every field
+has inline help text. The run summary's `steps[i]` carries `aux_roi_names` and,
+for Lattice Sphere, `packing_ratio` (realized in‑source fill fraction),
+`high_count` / `total_spheres` (when the optimizer ran), and the theoretical
+close‑packing fraction. The UI also shows a live **theoretical** packing‑ratio
+label and a read‑only hint listing the ROIs the rule will create from the chosen
+name.
+
+### Attribution
+
+The Lattice Sphere / Lattice Rods algorithms are a clean re‑implementation of the
+mathematics of the **Varian MAAS‑SFRThelper** Eclipse add‑in, which is governed by
+a Varian Limited Use agreement and is **not** open source. No non‑trivial code is
+copied; the implementations here are independent Python/numpy code. See
+`docs/THIRD_PARTY_NOTICES_PYTHON.md` ("Proprietary algorithm re-implementations")
+and the module docstring of
+`dicom_handler/utils/structure_generation/sfert.py`.
+
 ## Tests
 
 - `rule_based_segmentation/tests/test_engine.py` — INTERMEDIATE semantics, cleanup ops.
@@ -125,5 +206,8 @@ chain — synthesis raises `LegacySynthesisError` if it has no predecessor.
   acceptance (empty + multi-op + ring + expand_subtract + contract).
 - `dicom_handler/tests/test_task2_additional_structures.py` — real task2 function.
 - `dicom_handler/tests/test_executor_deprecated.py` — legacy executor is deprecated.
+- `dicom_handler/tests/test_sfert_geometry.py` — Lattice primitives (context/EDT, pattern candidates, fit test, MILP, paint, voids, rods, packing ratio).
+- `rule_based_segmentation/tests/test_sfert_rules.py` — Lattice rules end‑to‑end (aux ROIs, packing/optimizer summary, validators, persistence round‑trip).
+- `rule_based_segmentation/tests/test_sfert_realdata.py` — Lattice Sphere/Rods run for real through the production engine on the de‑identified thorax CT/RTStruct (real `LUNG_RT` ROI); skipped if the dataset is absent.
 
 Run: `./venv/bin/python manage.py test rule_based_segmentation dicom_handler --keepdb`

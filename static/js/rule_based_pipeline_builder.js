@@ -21,6 +21,8 @@
     OVERLAP: "Overlap",
     EXPAND_SUBTRACT: "Expand & Subtract",
     AVOID_MARGIN: "Avoid with Margin",
+    LATTICE_SPHERE: "Lattice Sphere (SFRT)",
+    LATTICE_RODS: "Lattice Rods (SFRT)",
   };
 
   const BOOLEAN_OPERATIONS = {
@@ -120,13 +122,15 @@
     }
 
     _normalizeRule(rule) {
+      const isLattice =
+        rule.rule_type === "LATTICE_SPHERE" || rule.rule_type === "LATTICE_RODS";
       const normalized = {
         tempId: rule.tempId || uuidv4(),
         rule_type: rule.rule_type,
         name: rule.name || "",
         output_action: rule.output_action || "CREATE_NEW",
         output_color: rule.output_color || "#FFFF00",
-        output_roi_type: rule.output_roi_type || "ORGAN",
+        output_roi_type: rule.output_roi_type || (isLattice ? "PTV" : "ORGAN"),
         config: this._normalizeRuleConfig(
           rule.rule_type,
           rule.config || this._defaultConfig(rule.rule_type)
@@ -238,6 +242,41 @@
             margin_h_mm: 0.0,
             margin_f_mm: 0.0,
           };
+        case "LATTICE_SPHERE":
+          return {
+            source: "",
+            pattern: "HCP",
+            radius_mm: 7.5,
+            spacing_mm: 30.0,
+            x_shift_mm: 0.0,
+            y_shift_mm: 0.0,
+            lateral_spacing_factor: 1.0,
+            full_sphere_pct: 100.0,
+            create_voids: true,
+            optimize_high_spheres: true,
+            optimize_seed: 0,
+            optimize_coarse: 30,
+            optimize_fine: 15,
+            optimize_time_fast_s: 1.0,
+            optimize_time_final_s: 30.0,
+            full_shell_only: true,
+          };
+        case "LATTICE_RODS":
+          return {
+            source: "",
+            radius_mm: 10.0,
+            spacing_x_mm: 30.0,
+            spacing_y_mm: 30.0,
+            offset_x_mm: 0.0,
+            offset_y_mm: 0.0,
+            tilt_x_deg: 0.0,
+            tilt_y_deg: 0.0,
+            center_x_mm: null,
+            center_y_mm: null,
+            z_start: null,
+            z_end: null,
+            create_inverse: false,
+          };
         default:
           return {};
       }
@@ -328,6 +367,8 @@
       } else if (rt === "AVOID_MARGIN") {
         add(cfg.source);
         add(cfg.avoid);
+      } else if (rt === "LATTICE_SPHERE" || rt === "LATTICE_RODS") {
+        add(cfg.source);
       }
       return [...names];
     }
@@ -503,6 +544,18 @@
           const d = this._summarizeDirectionalValues(cfg, "margin");
           return d ? `Avoid ${cfg.avoid} by ${d} from ${cfg.source}` : `No avoidance margin around ${cfg.avoid} from ${cfg.source}`;
         }
+        case "LATTICE_SPHERE": {
+          const r = this._latticePackingRatio(cfg.pattern, cfg.radius_mm, cfg.spacing_mm, cfg.lateral_spacing_factor);
+          const packing = r != null ? ` · ~${(r * 100).toFixed(1)}% fill` : "";
+          const aux = cfg.optimize_high_spheres ? ", high/low" : "";
+          const rr = parseFloat(cfg.radius_mm), ss = parseFloat(cfg.spacing_mm);
+          const voids = (rr > 0 && ss > 2 * rr + 1e-9) ? ", voids" : "";
+          return `Lattice sphere (${cfg.pattern || "HCP"}) in ${cfg.source}, r=${cfg.radius_mm}mm s=${cfg.spacing_mm}mm${packing}${aux}${voids}`;
+        }
+        case "LATTICE_RODS": {
+          const inv = cfg.create_inverse ? ", + inverse" : "";
+          return `Lattice rods in ${cfg.source}, r=${cfg.radius_mm}mm grid ${cfg.spacing_x_mm}×${cfg.spacing_y_mm}mm${inv}`;
+        }
         case "EMPTY":
           return "Empty ROI";
         default:
@@ -581,10 +634,22 @@
         case "AVOID_MARGIN":
           configHtml = this._renderAvoidMarginEditor(rule.config);
           break;
+        case "LATTICE_SPHERE":
+          configHtml = this._renderLatticeSphereEditor(rule.config);
+          break;
+        case "LATTICE_RODS":
+          configHtml = this._renderLatticeRodsEditor(rule.config);
+          break;
         case "EMPTY":
           configHtml = `<p class="text-sm text-gray-500">Creates an empty (zero-voxel) ROI. No input structure or parameters are required.</p>`;
           break;
       }
+
+      const isLattice =
+        rule.rule_type === "LATTICE_SPHERE" || rule.rule_type === "LATTICE_RODS";
+      const headerHtml = isLattice
+        ? this._renderLatticeHeaderFields(rule)
+        : this._renderStandardHeaderFields(rule);
 
       return `
         <div class="space-y-4">
@@ -594,30 +659,7 @@
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
             </button>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-sm font-medium text-gray-700">Output ROI Name</label>
-              <input type="text" id="rbs-rule-name" value="${this._escapeHtml(rule.name)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2" maxlength="${this._roiNameMaxLength()}">
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700">Output Action</label>
-              <select id="rbs-rule-output-action" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
-                <option value="CREATE_NEW" ${rule.output_action === "CREATE_NEW" ? "selected" : ""}>Create new ROI</option>
-                <option value="REPLACE_EXISTING" ${rule.output_action === "REPLACE_EXISTING" ? "selected" : ""}>Replace existing ROI</option>
-                <option value="INTERMEDIATE" ${rule.output_action === "INTERMEDIATE" ? "selected" : ""}>Intermediate (not exported)</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700">Color (RGB hex)</label>
-              <input type="color" id="rbs-rule-color" value="${this._escapeHtml(rule.output_color)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2 h-10">
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700">ROI Type</label>
-              <select id="rbs-rule-roi-type" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
-                ${ROI_TYPES.map((t) => `<option value="${t}" ${rule.output_roi_type === t ? "selected" : ""}>${t}</option>`).join("")}
-              </select>
-            </div>
-          </div>
+          ${headerHtml}
           <div id="rbs-rule-config">${configHtml}</div>
           <div class="flex justify-end space-x-2">
             <button type="button" id="rbs-cancel-edit" class="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50">Cancel</button>
@@ -628,11 +670,151 @@
 
     }
 
+    // ---- Rule-editor header fields ---------------------------------------
+    // Standard rules keep the four classic fields (name / action / colour / type).
+    _renderStandardHeaderFields(rule) {
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Output ROI Name</label>
+            <input type="text" id="rbs-rule-name" value="${this._escapeHtml(rule.name)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2" maxlength="${this._roiNameMaxLength()}">
+            <div id="rbs-aux-name-hint" class="text-xs text-gray-500 mt-1"></div>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Output Action</label>
+            <select id="rbs-rule-output-action" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
+              <option value="CREATE_NEW" ${rule.output_action === "CREATE_NEW" ? "selected" : ""}>Create new ROI</option>
+              <option value="REPLACE_EXISTING" ${rule.output_action === "REPLACE_EXISTING" ? "selected" : ""}>Replace existing ROI</option>
+              <option value="INTERMEDIATE" ${rule.output_action === "INTERMEDIATE" ? "selected" : ""}>Intermediate (not exported)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Color (RGB hex)</label>
+            <input type="color" id="rbs-rule-color" value="${this._escapeHtml(rule.output_color)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2 h-10">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">ROI Type</label>
+            <select id="rbs-rule-roi-type" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
+              ${ROI_TYPES.map((t) => `<option value="${t}" ${rule.output_roi_type === t ? "selected" : ""}>${t}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+      `;
+    }
+
+    // Lattice rules: one name + one base colour. The Output Action and ROI Type
+    // pickers are dropped (fixed to Create-new / PTV); the derived ROIs are
+    // coloured triadically from the base colour (previewed below the picker).
+    _renderLatticeHeaderFields(rule) {
+      return `
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Lattice name</label>
+            <input type="text" id="rbs-rule-name" value="${this._escapeHtml(rule.name)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2" maxlength="${this._roiNameMaxLength()}">
+            <div id="rbs-aux-name-hint" class="text-xs text-gray-600 mt-1 font-medium"></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700">Base colour</label>
+              <input type="color" id="rbs-rule-color" value="${this._escapeHtml(rule.output_color)}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2 h-10">
+              <p class="text-xs text-gray-500 mt-1">Pick one colour. The ROIs the rule creates are coloured from a triadic set derived from it.</p>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700">Derived colours</label>
+              <div id="rbs-lattice-swatches" class="mt-1 flex flex-wrap items-center gap-3"></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // The triadic swatches for the lattice header (live-updated from the base
+    // colour). Mirrors sfert.lattice_aux_color exactly.
+    _latticeSwatchesHtml(ruleType, baseHex) {
+      const tri = this._triadicRgb(baseHex);
+      const items = ruleType === "LATTICE_SPHERE"
+        ? [["All spheres", tri[0]], ["High", tri[1]], ["Low", tri[2]]]
+        : [["Rods", tri[0]], ["Inverse", tri[1]]];
+      return items.map(([label, hex]) => `
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-4 h-4 rounded border border-gray-300" style="background:${hex}"></span>
+          <span class="text-xs text-gray-600">${label} <code class="text-gray-400">${hex}</code></span>
+        </span>`).join("");
+    }
+
+    _updateLatticeSwatches() {
+      const box = this.container.querySelector("#rbs-lattice-swatches");
+      if (!box) return;
+      const rule = this.state.rules.find((r) => r.tempId === this.editingRuleId);
+      if (!rule) return;
+      const colorInput = this.container.querySelector("#rbs-rule-color");
+      const base = (colorInput && colorInput.value) || rule.output_color || "#FFFF00";
+      box.innerHTML = this._latticeSwatchesHtml(rule.rule_type, base);
+    }
+
+    // ---- Triadic colour helpers (mirror sfert._rgb_to_hsl/_hsl_to_rgb) ----
+    _hexToRgb(hex) {
+      hex = String(hex || "").replace("#", "");
+      if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+      const n = parseInt(hex, 16);
+      if (Number.isNaN(n)) return [255, 255, 0];
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    _rgbToHex(rgb) {
+      return "#" + rgb
+        .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
+        .join("");
+    }
+    _rgbToHsl(r, g, b) {
+      r /= 255; g /= 255; b /= 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      const l = (mx + mn) / 2;
+      let h = 0, s = 0;
+      if (mx !== mn) {
+        const d = mx - mn;
+        s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+        if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (mx === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h *= 60;
+      }
+      return [h, s, l];
+    }
+    _hslToRgb(h, s, l) {
+      h = (((h % 360) + 360) % 360) / 360;
+      if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+      const f = (p, q, t) => {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+      };
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      return [f(p, q, h + 1 / 3) * 255, f(p, q, h) * 255, f(p, q, h - 1 / 3) * 255];
+    }
+    _rotateHue(hex, deg) {
+      const [r, g, b] = this._hexToRgb(hex);
+      const [h, s, l] = this._rgbToHsl(r, g, b);
+      return this._rgbToHex(this._hslToRgb(h + deg, s, l));
+    }
+    _triadicRgb(hex) {
+      return [String(hex).toLowerCase(), this._rotateHue(hex, 120), this._rotateHue(hex, 240)];
+    }
+
     _attachRuleEditorEvents(rule) {
       this.container.querySelector("#rbs-close-editor").addEventListener("click", () => this._hideEditor());
       this.container.querySelector("#rbs-cancel-edit").addEventListener("click", () => this._hideEditor());
       this.container.querySelector("#rbs-save-rule").addEventListener("click", () => this._saveCurrentRule());
       this._attachConfigEventListeners(rule.rule_type);
+      // Live auxiliary-ROI name hint (Lattice rules) under the name field.
+      const nameInput = this.container.querySelector("#rbs-rule-name");
+      if (nameInput) {
+        nameInput.addEventListener("input", () => this._updateAuxNameHint());
+        this._updateAuxNameHint();
+      }
     }
 
     _hideEditor() {
@@ -663,9 +845,18 @@
       }
 
       rule.name = newName;
-      rule.output_action = this.container.querySelector("#rbs-rule-output-action").value;
       rule.output_color = this.container.querySelector("#rbs-rule-color").value;
-      rule.output_roi_type = this.container.querySelector("#rbs-rule-roi-type").value;
+      const isLattice =
+        rule.rule_type === "LATTICE_SPHERE" || rule.rule_type === "LATTICE_RODS";
+      if (isLattice) {
+        // Lattice rules are fixed: always create new PTV ROIs (the Output Action
+        // and ROI Type pickers are hidden in the editor).
+        rule.output_action = "CREATE_NEW";
+        rule.output_roi_type = "PTV";
+      } else {
+        rule.output_action = this.container.querySelector("#rbs-rule-output-action").value;
+        rule.output_roi_type = this.container.querySelector("#rbs-rule-roi-type").value;
+      }
 
       this._collectConfigFromEditor(rule);
 
@@ -938,6 +1129,248 @@
       `;
     }
 
+    // Theoretical (closed-form) close-packing fraction for a lattice pattern.
+    // Mirrors sfert.theoretical_packing_ratio. Returns null when undefined.
+    _latticePackingRatio(pattern, radius_mm, spacing_mm, L = 1.0) {
+      const p = (pattern || "HCP").toUpperCase();
+      const r = parseFloat(radius_mm), s = parseFloat(spacing_mm), Lf = parseFloat(L) || 1.0;
+      if (!(s > 0) || !(r > 0) || !(Lf > 0)) return null;
+      const q = Math.pow(r / s, 3) / (Lf * Lf);
+      if (p === "HCP") return (8.0 / (3.0 * Math.sqrt(2.0))) * Math.PI * q;
+      if (p === "SCP") return (4.0 / 3.0) * Math.PI * q;
+      if (p === "AC") return (2.0 / 3.0) * Math.PI * q;
+      return null;
+    }
+
+    // Read-only hint of the ROIs a Lattice rule will create from its name, so
+    // the user can see exactly which independent ROIs appear (e.g. "Lattice"
+    // -> Lattice (all), Lattice_High, Lattice_Low, ...).
+    _auxNameHint(rule) {
+      if (!rule) return "";
+      const cfg = rule.config || {};
+      const base = (rule.name || "").trim();
+      if (!base) return "";
+      let items = null;
+      if (rule.rule_type === "LATTICE_SPHERE") {
+        items = [`${base} (all spheres)`];
+        if (cfg.optimize_high_spheres !== false) items.push(`${base}_High`, `${base}_Low`);
+        const r = parseFloat(cfg.radius_mm), s = parseFloat(cfg.spacing_mm);
+        if (r > 0 && s > 2 * r + 1e-9) items.push(`${base}_Voids`);
+      } else if (rule.rule_type === "LATTICE_RODS") {
+        items = [`${base} (rods)`];
+        if (cfg.create_inverse) items.push(`${base}_Inverse`);
+      }
+      if (!items) return "";
+      return `Creates ${items.length} independent ROI${items.length > 1 ? "s" : ""}: ` + items.join(", ");
+    }
+
+    _renderLatticeSphereEditor(config) {
+      const cfg = Object.assign({}, this._defaultConfig("LATTICE_SPHERE"), config || {});
+      const num = "mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2";
+      const label = "block text-sm font-medium text-gray-700";
+      const help = (t) => `<p class="text-xs text-gray-500 mt-1 leading-relaxed">${t}</p>`;
+      const patterns = [
+        ["HCP", "Hexagonal close-packed (default)"],
+        ["SCP", "Simple cubic"],
+        ["AC", "Alternating cubic (FCC)"],
+      ];
+      const optOpen = cfg.optimize_high_spheres ? "" : "hidden";
+      return `
+        <div class="space-y-4">
+          <div>
+            <label class="${label}">Source structure (PTV)</label>
+            ${this._renderStructureSelect("rbs-ls-source", cfg.source)}
+            ${help("The ROI to fill with the sphere lattice. This should be the planning target (PTV).")}
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="${label}">Pattern</label>
+              <select id="rbs-ls-pattern" class="${num}">
+                ${patterns.map(([v, l]) => `<option value="${v}" ${cfg.pattern === v ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+              ${help("How the spheres are stacked. HCP = hexagonal close packing (densest, the default). SCP = simple cubic. AC = alternating cubic (FCC).")}
+            </div>
+            <div>
+              <label class="${label}">Sphere radius (mm)</label>
+              <input type="number" step="0.5" min="1" id="rbs-ls-radius" value="${cfg.radius_mm}" class="${num}">
+              ${help("The radius of every sphere in the lattice.")}
+            </div>
+            <div>
+              <label class="${label}">Lattice spacing (mm)</label>
+              <input type="number" step="0.5" min="1" id="rbs-ls-spacing" value="${cfg.spacing_mm}" class="${num}">
+              ${help("Centre-to-centre distance between neighbouring spheres. Must be at least 2× the radius, or the spheres overlap. spacing = 2× radius → the spheres just touch (no gaps). A larger spacing leaves gaps (voids) between the spheres.")}
+            </div>
+          </div>
+          <div id="rbs-ls-packing" class="rounded-md bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800 leading-relaxed"></div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="${label}">Full-sphere threshold (%)</label>
+              <input type="number" step="1" min="0" max="100" id="rbs-ls-full-pct" value="${cfg.full_sphere_pct}" class="${num}">
+              ${help("A sphere is kept only if at least this fraction of its volume lies inside the source. 100 = keep only fully-inside spheres (the lattice is trimmed to the structure's shape). Lower it to also keep spheres that are partly inside — more of the structure is filled, but the edge spheres clip the boundary.")}
+            </div>
+            <div class="flex items-center space-x-2 pt-6 text-sm text-gray-600">
+              <svg class="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path></svg>
+              Void (valley) spheres are created automatically when the spacing leaves gaps (spacing &gt; 2× radius).
+            </div>
+          </div>
+          <details class="border border-gray-200 rounded-md p-3">
+            <summary class="text-sm font-medium text-gray-800 cursor-pointer">Advanced placement (shifts, lateral factor)</summary>
+            <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label class="${label}">X shift (mm)</label>
+                <input type="number" step="0.5" id="rbs-ls-x-shift" value="${cfg.x_shift_mm}" class="${num}">
+                ${help("Offsets the whole lattice along X (mm). 0 = centred on the structure's centroid. Fine-tune where the lattice sits.")}
+              </div>
+              <div>
+                <label class="${label}">Y shift (mm)</label>
+                <input type="number" step="0.5" id="rbs-ls-y-shift" value="${cfg.y_shift_mm}" class="${num}">
+                ${help("Offsets the whole lattice along Y (mm). 0 = centred on the structure's centroid.")}
+              </div>
+              <div>
+                <label class="${label}">Lateral spacing factor (X/Y)</label>
+                <input type="number" step="0.05" min="0.1" id="rbs-ls-lateral" value="${cfg.lateral_spacing_factor}" class="${num}">
+                ${help("Scales the in-plane (X/Y) lattice pitch relative to the slice (Z) pitch. 1.0 = normal. &gt;1 spreads the spheres apart in-plane, &lt;1 packs them tighter. Rarely needs changing.")}
+              </div>
+            </div>
+          </details>
+          <div class="border border-gray-200 rounded-md p-3">
+            <div class="flex items-start space-x-2">
+              <input type="checkbox" id="rbs-ls-optimize" ${cfg.optimize_high_spheres ? "checked" : ""} class="mt-0.5 rounded border-gray-300">
+              <div>
+                <label for="rbs-ls-optimize" class="text-sm font-medium text-gray-800">Optimize high-sphere placement</label>
+                ${help("Choose which spheres are high-dose so that no two high spheres touch (a maximum independent set, solved with MILP) and search for the best lattice shift. When on, a <b>High</b> and a <b>Low</b> ROI are created.")}
+              </div>
+            </div>
+            <details id="rbs-ls-optimizer-details" class="mt-3 ${optOpen}">
+              <summary class="text-sm text-gray-700 cursor-pointer">Optimizer settings (advanced)</summary>
+              <div class="mt-3 grid grid-cols-2 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="${label}">Optimizer seed</label>
+                  <input type="number" step="1" min="0" id="rbs-ls-opt-seed" value="${cfg.optimize_seed}" class="${num}">
+                  ${help("Random seed for the shift search. The same seed always gives the same result.")}
+                </div>
+                <div>
+                  <label class="${label}">Coarse search trials</label>
+                  <input type="number" step="1" min="0" id="rbs-ls-opt-coarse" value="${cfg.optimize_coarse}" class="${num}">
+                  ${help("How many random lattice shifts to try in the initial (coarse) search.")}
+                </div>
+                <div>
+                  <label class="${label}">Fine refinement steps</label>
+                  <input type="number" step="1" min="0" id="rbs-ls-opt-fine" value="${cfg.optimize_fine}" class="${num}">
+                  ${help("How many local refinement steps to run around the best shift found.")}
+                </div>
+                <div>
+                  <label class="${label}">Fast solve time limit (s)</label>
+                  <input type="number" step="0.5" min="0" id="rbs-ls-opt-fast" value="${cfg.optimize_time_fast_s}" class="${num}">
+                  ${help("Time limit (seconds) for each trial solve during the shift search.")}
+                </div>
+                <div>
+                  <label class="${label}">Final solve time limit (s)</label>
+                  <input type="number" step="1" min="0" id="rbs-ls-opt-final" value="${cfg.optimize_time_final_s}" class="${num}">
+                  ${help("Time limit (seconds) for the final solve on the best shift — the longer solve that fixes the High/Low split.")}
+                </div>
+                <div>
+                  <label class="flex items-center space-x-2 text-sm text-gray-700 pt-6">
+                    <input type="checkbox" id="rbs-ls-full-shell" ${cfg.full_shell_only ? "checked" : ""} class="rounded border-gray-300">
+                    <span>Full-shell spheres only</span>
+                  </label>
+                  ${help("Only allow interior spheres (a full set of neighbours) to be high. Edge spheres (partly embedded in the structure boundary) are never made high.")}
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderLatticeRodsEditor(config) {
+      const cfg = Object.assign({}, this._defaultConfig("LATTICE_RODS"), config || {});
+      const num = "mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2";
+      const label = "block text-sm font-medium text-gray-700";
+      const help = (t) => `<p class="text-xs text-gray-500 mt-1 leading-relaxed">${t}</p>`;
+      const opt = (v) => (v === null || v === undefined || v === "") ? "" : v;
+      return `
+        <div class="space-y-4">
+          <div>
+            <label class="${label}">Source structure (PTV)</label>
+            ${this._renderStructureSelect("rbs-lr-source", cfg.source)}
+            ${help("The ROI to fill with the rod grid. This should be the planning target (PTV).")}
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="${label}">Rod radius (mm)</label>
+              <input type="number" step="0.5" min="1" id="rbs-lr-radius" value="${cfg.radius_mm}" class="${num}">
+              ${help("The radius of each cylindrical rod.")}
+            </div>
+            <div>
+              <label class="${label}">Spacing X (mm)</label>
+              <input type="number" step="0.5" min="1" id="rbs-lr-spacing-x" value="${cfg.spacing_x_mm}" class="${num}">
+              ${help("Centre-to-centre distance between rods along X. Must be at least 2× the radius, or the rods overlap.")}
+            </div>
+            <div>
+              <label class="${label}">Spacing Y (mm)</label>
+              <input type="number" step="0.5" min="1" id="rbs-lr-spacing-y" value="${cfg.spacing_y_mm}" class="${num}">
+              ${help("Centre-to-centre distance between rods along Y. Must be at least 2× the radius.")}
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="${label}">Offset X (mm)</label>
+              <input type="number" step="0.5" id="rbs-lr-offset-x" value="${cfg.offset_x_mm}" class="${num}">
+              ${help("Shifts the whole rod grid along X (mm) from its centred position.")}
+            </div>
+            <div>
+              <label class="${label}">Offset Y (mm)</label>
+              <input type="number" step="0.5" id="rbs-lr-offset-y" value="${cfg.offset_y_mm}" class="${num}">
+              ${help("Shifts the whole rod grid along Y (mm) from its centred position.")}
+            </div>
+            <div></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="${label}">Tilt X (deg)</label>
+              <input type="number" step="0.5" id="rbs-lr-tilt-x" value="${cfg.tilt_x_deg}" class="${num}">
+              ${help("Tilts the rods about the X axis (degrees). 0 = rods run straight along the slice (Z) direction.")}
+            </div>
+            <div>
+              <label class="${label}">Tilt Y (deg)</label>
+              <input type="number" step="0.5" id="rbs-lr-tilt-y" value="${cfg.tilt_y_deg}" class="${num}">
+              ${help("Tilts the rods about the Y axis (degrees). 0 = rods run straight along Z.")}
+            </div>
+            <div></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="${label}">Centre X (mm, blank = auto)</label>
+              <input type="number" step="0.5" id="rbs-lr-center-x" value="${opt(cfg.center_x_mm)}" class="${num}" placeholder="auto">
+              ${help("X position of the grid centre (mm). Leave blank to centre on the structure.")}
+            </div>
+            <div>
+              <label class="${label}">Centre Y (mm, blank = auto)</label>
+              <input type="number" step="0.5" id="rbs-lr-center-y" value="${opt(cfg.center_y_mm)}" class="${num}" placeholder="auto">
+              ${help("Y position of the grid centre (mm). Leave blank to centre on the structure.")}
+            </div>
+            <div>
+              <label class="${label}">Z start (slice, blank = auto)</label>
+              <input type="number" step="1" id="rbs-lr-z-start" value="${opt(cfg.z_start)}" class="${num}" placeholder="auto">
+              ${help("First slice the rods extend to. Leave blank to span the whole structure.")}
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="${label}">Z end (slice, blank = auto)</label>
+              <input type="number" step="1" id="rbs-lr-z-end" value="${opt(cfg.z_end)}" class="${num}" placeholder="auto">
+              ${help("Last slice the rods extend to. Leave blank to span the whole structure.")}
+            </div>
+            <div class="flex items-center space-x-2 pt-6">
+              <input type="checkbox" id="rbs-lr-create-inverse" ${cfg.create_inverse ? "checked" : ""} class="rounded border-gray-300">
+              <label for="rbs-lr-create-inverse" class="text-sm text-gray-700">Create inverse ROI (source − rods)</label>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     _renderCropEditor(config) {
       const boundariesHtml = config.boundaries
         .map(
@@ -1203,6 +1636,49 @@
           cfg.gap_size_mm = parseFloat(this._getValue("#rbs-cleanup-gap-size-mm")) || null;
           cfg.protrusion_size_mm = parseFloat(this._getValue("#rbs-cleanup-protrusion-size-mm")) || null;
           break;
+        case "LATTICE_SPHERE": {
+          cfg.source = this._getValue("#rbs-ls-source");
+          cfg.pattern = this._getValue("#rbs-ls-pattern") || "HCP";
+          cfg.radius_mm = parseFloat(this._getValue("#rbs-ls-radius")) || 0;
+          cfg.spacing_mm = parseFloat(this._getValue("#rbs-ls-spacing")) || 0;
+          cfg.x_shift_mm = parseFloat(this._getValue("#rbs-ls-x-shift")) || 0;
+          cfg.y_shift_mm = parseFloat(this._getValue("#rbs-ls-y-shift")) || 0;
+          cfg.lateral_spacing_factor = parseFloat(this._getValue("#rbs-ls-lateral")) || 1.0;
+          cfg.full_sphere_pct = parseFloat(this._getValue("#rbs-ls-full-pct")) || 0;
+          // Void (valley) spheres are always attempted (no UI toggle).
+          cfg.create_voids = true;
+          const opt = this.container.querySelector("#rbs-ls-optimize");
+          cfg.optimize_high_spheres = opt ? opt.checked : true;
+          cfg.optimize_seed = parseInt(this._getValue("#rbs-ls-opt-seed")) || 0;
+          cfg.optimize_coarse = parseInt(this._getValue("#rbs-ls-opt-coarse")) || 0;
+          cfg.optimize_fine = parseInt(this._getValue("#rbs-ls-opt-fine")) || 0;
+          cfg.optimize_time_fast_s = parseFloat(this._getValue("#rbs-ls-opt-fast")) || 0;
+          cfg.optimize_time_final_s = parseFloat(this._getValue("#rbs-ls-opt-final")) || 0;
+          const shell = this.container.querySelector("#rbs-ls-full-shell");
+          cfg.full_shell_only = shell ? shell.checked : true;
+          break;
+        }
+        case "LATTICE_RODS": {
+          const numOrNull = (sel) => {
+            const v = this._getValue(sel).trim();
+            return v === "" ? null : (parseFloat(v) || null);
+          };
+          cfg.source = this._getValue("#rbs-lr-source");
+          cfg.radius_mm = parseFloat(this._getValue("#rbs-lr-radius")) || 0;
+          cfg.spacing_x_mm = parseFloat(this._getValue("#rbs-lr-spacing-x")) || 0;
+          cfg.spacing_y_mm = parseFloat(this._getValue("#rbs-lr-spacing-y")) || 0;
+          cfg.offset_x_mm = parseFloat(this._getValue("#rbs-lr-offset-x")) || 0;
+          cfg.offset_y_mm = parseFloat(this._getValue("#rbs-lr-offset-y")) || 0;
+          cfg.tilt_x_deg = parseFloat(this._getValue("#rbs-lr-tilt-x")) || 0;
+          cfg.tilt_y_deg = parseFloat(this._getValue("#rbs-lr-tilt-y")) || 0;
+          cfg.center_x_mm = numOrNull("#rbs-lr-center-x");
+          cfg.center_y_mm = numOrNull("#rbs-lr-center-y");
+          cfg.z_start = numOrNull("#rbs-lr-z-start");
+          cfg.z_end = numOrNull("#rbs-lr-z-end");
+          const inv = this.container.querySelector("#rbs-lr-create-inverse");
+          cfg.create_inverse = inv ? inv.checked : false;
+          break;
+        }
       }
     }
 
@@ -1283,6 +1759,84 @@
           this.container.querySelector("#rbs-cleanup-params").innerHTML = this._renderCleanupParams({ operation: op });
         });
       }
+
+      if (ruleType === "LATTICE_SPHERE") {
+        this._updateLatticeSpherePacking();
+        for (const sel of ["#rbs-ls-pattern", "#rbs-ls-radius", "#rbs-ls-spacing", "#rbs-ls-lateral"]) {
+          const el = this.container.querySelector(sel);
+          if (el) el.addEventListener("input", () => {
+            this._updateLatticeSpherePacking();
+            this._updateAuxNameHint();
+          });
+        }
+        const opt = this.container.querySelector("#rbs-ls-optimize");
+        if (opt) opt.addEventListener("change", () => {
+          const details = this.container.querySelector("#rbs-ls-optimizer-details");
+          if (details) details.classList.toggle("hidden", !opt.checked);
+          this._updateAuxNameHint();
+        });
+      }
+      if (ruleType === "LATTICE_RODS") {
+        const inv = this.container.querySelector("#rbs-lr-create-inverse");
+        if (inv) inv.addEventListener("change", () => this._updateAuxNameHint());
+      }
+      // Lattice rules: live triadic colour swatches from the base colour picker.
+      if (ruleType === "LATTICE_SPHERE" || ruleType === "LATTICE_RODS") {
+        const colorInput = this.container.querySelector("#rbs-rule-color");
+        if (colorInput) colorInput.addEventListener("input", () => this._updateLatticeSwatches());
+        this._updateLatticeSwatches();
+      }
+    }
+
+    // Refresh the Lattice-Sphere theoretical packing-ratio label from the
+    // current pattern / radius / spacing / lateral-factor inputs.
+    _updateLatticeSpherePacking() {
+      const box = this.container.querySelector("#rbs-ls-packing");
+      if (!box) return;
+      const pattern = this._getValue("#rbs-ls-pattern") || "HCP";
+      const radius = parseFloat(this._getValue("#rbs-ls-radius"));
+      const spacing = parseFloat(this._getValue("#rbs-ls-spacing"));
+      const L = parseFloat(this._getValue("#rbs-ls-lateral")) || 1.0;
+      const ratio = this._latticePackingRatio(pattern, radius, spacing, L);
+      let html;
+      if (ratio == null) {
+        html = "Enter a valid radius and spacing to see the theoretical packing ratio.";
+      } else {
+        const pct = (ratio * 100).toFixed(2);
+        const touching = spacing > 0 && radius > 0 && spacing <= 2 * radius + 1e-9;
+        const warn = ratio > 0.7405;
+        html = `Theoretical packing ratio: <b>${pct}%</b> of space filled by spheres (pattern ${this._escapeHtml(pattern)}).` +
+          (touching ? ` Spheres touch at this spacing (spacing ≤ 2·radius) — high/low split applies and no voids are created.` : "") +
+          (warn ? ` <span class="text-blue-700">This exceeds the HCP close-packing maximum (74.05%) — spheres would overlap.</span>` : "");
+      }
+      box.innerHTML = html;
+    }
+
+    // Refresh the read-only auxiliary-ROI hint under the Lattice name field.
+    // Syncs the live inputs that affect which ROIs are created (name, the
+    // optimizer toggle, radius/spacing for voids, inverse for rods) so the hint
+    // stays accurate as the user edits.
+    _updateAuxNameHint() {
+      const hint = this.container.querySelector("#rbs-aux-name-hint");
+      if (!hint) return;
+      const rule = this.state.rules.find((r) => r.tempId === this.editingRuleId);
+      if (!rule) return;
+      const nameInput = this.container.querySelector("#rbs-rule-name");
+      if (nameInput) rule.name = nameInput.value.trim();
+      if (rule.rule_type === "LATTICE_SPHERE" && rule.config) {
+        const r = this.container.querySelector("#rbs-ls-radius");
+        const s = this.container.querySelector("#rbs-ls-spacing");
+        const opt = this.container.querySelector("#rbs-ls-optimize");
+        if (r) rule.config.radius_mm = parseFloat(r.value);
+        if (s) rule.config.spacing_mm = parseFloat(s.value);
+        if (opt) rule.config.optimize_high_spheres = opt.checked;
+      } else if (rule.rule_type === "LATTICE_RODS" && rule.config) {
+        const inv = this.container.querySelector("#rbs-lr-create-inverse");
+        if (inv) rule.config.create_inverse = inv.checked;
+      }
+      const text = this._auxNameHint(rule);
+      hint.textContent = text || "";
+      hint.style.display = text ? "block" : "none";
     }
 
     _attachBooleanEditorListeners(rootElement) {
@@ -1481,6 +2035,12 @@
             return "needs a seed structure (Intensity)";
           if (cfg.seed_type === "BOUNDARY" && !has(cfg.boundary_roi))
             return "needs a boundary structure (Intensity)";
+          return null;
+        case "LATTICE_SPHERE":
+          if (!has(cfg.source)) return "needs a source structure (Lattice Sphere)";
+          return null;
+        case "LATTICE_RODS":
+          if (!has(cfg.source)) return "needs a source structure (Lattice Rods)";
           return null;
         default:
           return null;

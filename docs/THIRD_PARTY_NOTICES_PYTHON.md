@@ -2,6 +2,24 @@
 
 This file contains the licenses and notices for third-party Python packages used in this project.
 
+## Proprietary algorithm re-implementations
+
+The following features re-implement, in independent Python/numpy code, the
+mathematics of algorithms that appear in a third-party application **not**
+governed by an open-source license. No non-trivial code from those applications
+is copied into this repository.
+
+- **Lattice Sphere / Lattice Rods (SFRT)** —
+  `dicom_handler/utils/structure_generation/sfert.py` (and the `LATTICE_SPHERE`
+  / `LATTICE_RODS` rule types in `rule_based_segmentation`). The algorithms —
+  hexagonal-close-packed / simple-cubic / alternating-cubic sphere lattices, the
+  distance-transform fit test, the MILP maximum-independent-set high-sphere
+  selection, the lattice-shift search, void (valley) spheres and the tilted-rod
+  grid — are a clean re-implementation of the corresponding features of the
+  **Varian MAAS-SFRThelper** Eclipse add-in. That application is governed by a
+  **Varian Limited Use agreement** and is not open source; only its published
+  mathematical behaviour is reproduced, independently, here.
+
 ## Table of Contents
 
 - [MIT License](#mit-license) (21 packages)

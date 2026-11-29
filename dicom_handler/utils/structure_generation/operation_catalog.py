@@ -169,6 +169,139 @@ class OperationSpec:
 # The catalog
 # ---------------------------------------------------------------------------
 
+
+def _sfert_sphere_params() -> List["Parameter"]:
+    """Shared parameter schema for the five Lattice-Sphere catalog ops.
+
+    The five ops (lattice_sphere / _high / _low / _voids / _core_voids) must
+    be called with *identical* params so they share one cached placement
+    (sfert.compute_placement is keyed by a hash of the source mask + params).
+    """
+    return [
+        Parameter("pattern", "Pattern", "select", "HCP",
+                  options=["HCP", "SCP", "AC"]),
+        Parameter("radius_mm", "Sphere radius (mm)", "number", 7.5, 1.0, 0.5),
+        Parameter("spacing_mm", "Lattice spacing (mm)", "number", 30.0, 1.0, 0.5),
+        Parameter("x_shift_mm", "X shift (mm)", "number", 0.0, None, 0.5, True),
+        Parameter("y_shift_mm", "Y shift (mm)", "number", 0.0, None, 0.5, True),
+        Parameter("lateral_spacing_factor", "Lateral spacing factor (X/Y)",
+                  "number", 1.0, 0.1, 0.05),
+        Parameter("full_sphere_pct", "Full-sphere threshold (%)", "number", 100.0, 0.0, 1.0),
+        Parameter("optimize_high_spheres", "Optimize high-sphere placement", "boolean", True),
+        Parameter("optimize_seed", "Optimizer seed", "number", 0, 0, 1),
+        Parameter("optimize_coarse", "Coarse search trials", "number", 30, 0, 1),
+        Parameter("optimize_fine", "Fine refinement steps", "number", 15, 0, 1),
+        Parameter("optimize_time_fast_s", "Fast solve time limit (s)", "number", 5.0, 0.1, 0.5),
+        Parameter("optimize_time_final_s", "Final solve time limit (s)", "number", 60.0, 0.0, 1.0),
+        Parameter("full_shell_only", "Full-shell spheres only (high)", "boolean", True),
+    ]
+
+
+_SFER_ROLES = [StructureRole("source", "Source structure (PTV)")]
+
+
+def _sfert_sphere_specs() -> Dict[str, "OperationSpec"]:
+    """The five Lattice-Sphere ops (all share the sphere parameter schema)."""
+    p = _sfert_sphere_params()
+    return {
+        "lattice_sphere": OperationSpec(
+            id="lattice_sphere",
+            name="Lattice Sphere (all)",
+            description=(
+                "Fill the source with a close-packed lattice of spheres (HCP by "
+                "default), optionally optimising placement; returns the union of "
+                "all spheres."
+            ),
+            category="sfert",
+            icon="⬢",
+            color="blue",
+            structure_roles=list(_SFER_ROLES),
+            parameters=p,
+            requires_image=True,
+        ),
+        "lattice_high": OperationSpec(
+            id="lattice_high",
+            name="Lattice Sphere (high)",
+            description="High-dose spheres of a Lattice Sphere (the optimized "
+                        "independent set); empty when the optimizer is off.",
+            category="sfert",
+            icon="⬢",
+            color="red",
+            structure_roles=list(_SFER_ROLES),
+            parameters=p,
+            requires_image=True,
+        ),
+        "lattice_low": OperationSpec(
+            id="lattice_low",
+            name="Lattice Sphere (low)",
+            description="Low-dose spheres of a Lattice Sphere; empty when the "
+                        "optimizer is off.",
+            category="sfert",
+            icon="⬢",
+            color="orange",
+            structure_roles=list(_SFER_ROLES),
+            parameters=p,
+            requires_image=True,
+        ),
+        "lattice_voids": OperationSpec(
+            id="lattice_voids",
+            name="Lattice Sphere (voids)",
+            description="Valley (void) spheres in the interstices of a Lattice "
+                        "Sphere; empty when the spheres touch (spacing <= 2·radius).",
+            category="sfert",
+            icon="⬡",
+            color="teal",
+            structure_roles=list(_SFER_ROLES),
+            parameters=p,
+            requires_image=True,
+        ),
+        "lattice_core_voids": OperationSpec(
+            id="lattice_core_voids",
+            name="Lattice Sphere (core voids)",
+            description="Core (half-radius) void spheres; only non-empty when "
+                        "spacing > 6·radius.",
+            category="sfert",
+            icon="⬡",
+            color="cyan",
+            structure_roles=list(_SFER_ROLES),
+            parameters=p,
+            requires_image=True,
+        ),
+    }
+
+
+def _sfert_rods_specs() -> Dict[str, "OperationSpec"]:
+    """The Lattice Rods op (a 2D grid of straight / tilted cylindrical rods)."""
+    return {
+        "lattice_rods": OperationSpec(
+            id="lattice_rods",
+            name="Lattice Rods",
+            description=(
+                "Fill the source with a 2D grid of cylindrical rods (straight or "
+                "tilted), centred on the source's in-plane centre by default."
+            ),
+            category="sfert",
+            icon="⫼",
+            color="purple",
+            structure_roles=list(_SFER_ROLES),
+            parameters=[
+                Parameter("radius_mm", "Rod radius (mm)", "number", 10.0, 1.0, 0.5),
+                Parameter("spacing_x_mm", "Spacing X (mm)", "number", 30.0, 1.0, 0.5),
+                Parameter("spacing_y_mm", "Spacing Y (mm)", "number", 30.0, 1.0, 0.5),
+                Parameter("offset_x_mm", "Offset X (mm)", "number", 0.0, None, 0.5, True),
+                Parameter("offset_y_mm", "Offset Y (mm)", "number", 0.0, None, 0.5, True),
+                Parameter("tilt_x_deg", "Tilt X (deg)", "number", 0.0, None, 0.5, True),
+                Parameter("tilt_y_deg", "Tilt Y (deg)", "number", 0.0, None, 0.5, True),
+                Parameter("center_x_mm", "Centre X (mm, blank = auto)", "number", None),
+                Parameter("center_y_mm", "Centre Y (mm, blank = auto)", "number", None),
+                Parameter("z_start", "Z start (slice, blank = auto)", "number", None),
+                Parameter("z_end", "Z end (slice, blank = auto)", "number", None),
+            ],
+            requires_image=True,
+        ),
+    }
+
+
 OPERATIONS: Dict[str, OperationSpec] = {
     # ---- Margins ---------------------------------------------------------
     "margin": OperationSpec(
@@ -436,6 +569,14 @@ OPERATIONS: Dict[str, OperationSpec] = {
         parameters=[],  # ranges are a special list supplied by the caller
         requires_image=True,
     ),
+    # ---- SFRT lattice ("Lattice Sphere" / "Lattice Rods") --------------
+    # Coordinates-first operations (see sfert.py + SFRT_INTEGRATION_PLAN §6.11):
+    # candidate centres are computed and (for spheres) optimized before any
+    # rasterization. The sphere ops share one cached placement, so the
+    # expensive optimizer runs once and the aux ops (high/low/voids/core) reuse
+    # it. All require the reference CT for world-coordinate geometry.
+    **_sfert_sphere_specs(),
+    **_sfert_rods_specs(),
 }
 
 

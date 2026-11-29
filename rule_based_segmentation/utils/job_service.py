@@ -287,6 +287,7 @@ def execute_rule_step(job: SegmentationJob, order: int) -> None:
 
     step.status = "SUCCESS"
     step.output_roi_name = output_name
+    step.extra_output_roi_names = list(engine.last_aux_roi_names or [])
     step.completed_at = timezone.now()
     step.save()
     logger.info(f"Job {job.id} step {order} ({rule.name}) committed as '{output_name}'")
@@ -313,6 +314,14 @@ def finalize_job(job: SegmentationJob) -> dict:
         ).order_by("order")
         if s.output_roi_name
     ]
+    # Union the SFRT auxiliary ROIs (Lattice Sphere high/low/voids/core, Lattice
+    # Rods inverse). These are always new ROIs (written with CREATE_NEW semantics
+    # regardless of the primary rule's output action), so register them
+    # UNAPPROVED like any other created ROI.
+    for s in job.steps.filter(status="SUCCESS").order_by("order"):
+        for aux in (s.extra_output_roi_names or []):
+            if aux and aux not in created_rois:
+                created_rois.append(aux)
     replaced_rois = [
         s.output_roi_name
         for s in job.steps.filter(

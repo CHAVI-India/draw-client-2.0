@@ -340,6 +340,14 @@ LOGGING = {
             'format': '[CELERY] {levelname} {asctime} {module} - {message}',
             'style': '{',
         },
+        'dicom_server_formatter': {
+            'format': '[DICOM_SERVER] {levelname} {asctime} {module} - {message}',
+            'style': '{',
+        },
+        'segmentation_formatter': {
+            'format': '[SEGMENTATION] {levelname} {asctime} {module}.{funcName}:{lineno} - {message}',
+            'style': '{',
+        },
     },
     'handlers': {
         'import_file': {
@@ -386,6 +394,22 @@ LOGGING = {
             'maxBytes': 50 * 1024 * 1024,  # 50 MB
             'backupCount': 10,
             'formatter': 'celery_formatter',
+        },
+        'dicom_server_file': {
+            'level': 'INFO',
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOGS_DIR / 'dicom_server.log',
+            'maxBytes': 50 * 1024 * 1024,  # 50 MB
+            'backupCount': 10,
+            'formatter': 'dicom_server_formatter',
+        },
+        'segmentation_file': {
+            'level': 'INFO',
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOGS_DIR / 'rule_based_segmentation.log',
+            'maxBytes': 50 * 1024 * 1024,  # 50 MB
+            'backupCount': 10,
+            'formatter': 'segmentation_formatter',
         },
         'error_file': {
             'level': 'ERROR',
@@ -484,6 +508,16 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        'dicom_server': {
+            'handlers': ['dicom_server_file', 'console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'rule_based_segmentation': {
+            'handlers': ['segmentation_file', 'console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
     },
 }
 
@@ -493,7 +527,7 @@ LOG_VIEWER_FILES_PATTERN = '*.log*'
 LOG_VIEWER_PAGE_LENGTH = 50  # total log lines per-page
 LOG_VIEWER_MAX_READ_LINES = 10000  # total log lines will be read
 LOG_VIEWER_FILE_LIST_MAX_ITEMS_PER_PAGE = 25  # Max log files loaded in Datatable per page
-LOG_VIEWER_PATTERNS = ['[INFO]', '[DEBUG]', '[WARNING]', '[ERROR]', '[CRITICAL]', '[IMPORT]', '[EXPORT]', '[DICOM]', '[CELERY]']
+LOG_VIEWER_PATTERNS = ['[INFO]', '[DEBUG]', '[WARNING]', '[ERROR]', '[CRITICAL]', '[IMPORT]', '[EXPORT]', '[DICOM]', '[CELERY]', '[DICOM_SERVER]', '[SEGMENTATION]']
 LOG_VIEWER_EXCLUDE_TEXT_PATTERN = None  # String regex expression to exclude the log from line
 LOG_VIEWER_FILE_LIST_TITLE = "Application Logs"
 

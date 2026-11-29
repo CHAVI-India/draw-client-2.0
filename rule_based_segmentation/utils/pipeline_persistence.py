@@ -24,6 +24,8 @@ from ..models import (
     ExpandSubtractRuleConfig,
     IntensityRange,
     IntensityRuleConfig,
+    LatticeRodsRuleConfig,
+    LatticeSphereRuleConfig,
     MarginRuleConfig,
     OverlapOther,
     OverlapRuleConfig,
@@ -161,6 +163,9 @@ def _required_input_error(rule_data):
             return "needs a source structure (Avoid-with-Margin)"
         if not _has(cfg.get("avoid")):
             return "needs an avoid structure (Avoid-with-Margin)"
+    elif rt in ("LATTICE_SPHERE", "LATTICE_RODS"):
+        if not _has(cfg.get("source")):
+            return f"needs a source structure ({'Lattice Sphere' if rt == 'LATTICE_SPHERE' else 'Lattice Rods'})"
     elif rt == "INTENSITY":
         if cfg.get("seed_type") == "STRUCTURE" and not _has(cfg.get("seed_roi")):
             return "needs a seed structure (Intensity)"
@@ -210,6 +215,9 @@ def _collect_required_structure_names(rule):
             names.add(config["source"])
         if config.get("avoid"):
             names.add(config["avoid"])
+    elif rule_type in ("LATTICE_SPHERE", "LATTICE_RODS"):
+        if config.get("source"):
+            names.add(config["source"])
 
     return names
 
@@ -254,6 +262,10 @@ def _save_rule(pipeline, order, rule_data):
         _save_expand_subtract_config(rule, config)
     elif rule.rule_type == "AVOID_MARGIN":
         _save_avoid_margin_config(rule, config)
+    elif rule.rule_type == "LATTICE_SPHERE":
+        _save_lattice_sphere_config(rule, config)
+    elif rule.rule_type == "LATTICE_RODS":
+        _save_lattice_rods_config(rule, config)
 
     return rule
 
@@ -411,6 +423,47 @@ def _save_avoid_margin_config(rule, config):
         margin_p_mm=config.get("margin_p_mm"),
         margin_h_mm=config.get("margin_h_mm"),
         margin_f_mm=config.get("margin_f_mm"),
+    )
+
+
+def _save_lattice_sphere_config(rule, config):
+    LatticeSphereRuleConfig.objects.create(
+        pipeline_rule=rule,
+        source=config.get("source", ""),
+        pattern=config.get("pattern", "HCP"),
+        radius_mm=config.get("radius_mm"),
+        spacing_mm=config.get("spacing_mm"),
+        x_shift_mm=config.get("x_shift_mm", 0.0),
+        y_shift_mm=config.get("y_shift_mm", 0.0),
+        lateral_spacing_factor=config.get("lateral_spacing_factor", 1.0),
+        full_sphere_pct=config.get("full_sphere_pct", 100.0),
+        create_voids=config.get("create_voids", True),
+        optimize_high_spheres=config.get("optimize_high_spheres", True),
+        optimize_seed=config.get("optimize_seed", 0),
+        optimize_coarse=config.get("optimize_coarse", 30),
+        optimize_fine=config.get("optimize_fine", 15),
+        optimize_time_fast_s=config.get("optimize_time_fast_s", 5.0),
+        optimize_time_final_s=config.get("optimize_time_final_s", 60.0),
+        full_shell_only=config.get("full_shell_only", True),
+    )
+
+
+def _save_lattice_rods_config(rule, config):
+    LatticeRodsRuleConfig.objects.create(
+        pipeline_rule=rule,
+        source=config.get("source", ""),
+        radius_mm=config.get("radius_mm", 10.0),
+        spacing_x_mm=config.get("spacing_x_mm", 30.0),
+        spacing_y_mm=config.get("spacing_y_mm", 30.0),
+        offset_x_mm=config.get("offset_x_mm", 0.0),
+        offset_y_mm=config.get("offset_y_mm", 0.0),
+        tilt_x_deg=config.get("tilt_x_deg", 0.0),
+        tilt_y_deg=config.get("tilt_y_deg", 0.0),
+        center_x_mm=config.get("center_x_mm"),
+        center_y_mm=config.get("center_y_mm"),
+        z_start=config.get("z_start"),
+        z_end=config.get("z_end"),
+        create_inverse=config.get("create_inverse", False),
     )
 
 
@@ -604,6 +657,43 @@ def rule_to_json(rule):
             "margin_p_mm": cfg.margin_p_mm,
             "margin_h_mm": cfg.margin_h_mm,
             "margin_f_mm": cfg.margin_f_mm,
+        }
+    elif rule.rule_type == "LATTICE_SPHERE":
+        cfg = rule.lattice_sphere_config
+        data["config"] = {
+            "source": cfg.source,
+            "pattern": cfg.pattern,
+            "radius_mm": cfg.radius_mm,
+            "spacing_mm": cfg.spacing_mm,
+            "x_shift_mm": cfg.x_shift_mm,
+            "y_shift_mm": cfg.y_shift_mm,
+            "lateral_spacing_factor": cfg.lateral_spacing_factor,
+            "full_sphere_pct": cfg.full_sphere_pct,
+            "create_voids": cfg.create_voids,
+            "optimize_high_spheres": cfg.optimize_high_spheres,
+            "optimize_seed": cfg.optimize_seed,
+            "optimize_coarse": cfg.optimize_coarse,
+            "optimize_fine": cfg.optimize_fine,
+            "optimize_time_fast_s": cfg.optimize_time_fast_s,
+            "optimize_time_final_s": cfg.optimize_time_final_s,
+            "full_shell_only": cfg.full_shell_only,
+        }
+    elif rule.rule_type == "LATTICE_RODS":
+        cfg = rule.lattice_rods_config
+        data["config"] = {
+            "source": cfg.source,
+            "radius_mm": cfg.radius_mm,
+            "spacing_x_mm": cfg.spacing_x_mm,
+            "spacing_y_mm": cfg.spacing_y_mm,
+            "offset_x_mm": cfg.offset_x_mm,
+            "offset_y_mm": cfg.offset_y_mm,
+            "tilt_x_deg": cfg.tilt_x_deg,
+            "tilt_y_deg": cfg.tilt_y_deg,
+            "center_x_mm": cfg.center_x_mm,
+            "center_y_mm": cfg.center_y_mm,
+            "z_start": cfg.z_start,
+            "z_end": cfg.z_end,
+            "create_inverse": cfg.create_inverse,
         }
 
     return data

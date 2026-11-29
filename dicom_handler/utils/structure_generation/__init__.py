@@ -113,6 +113,29 @@ from .execution import (
     supported_operation_ids,
 )
 
+# SFRT lattice geometry primitives ("Lattice Sphere" / "Lattice Rods").
+from . import sfert
+from .sfert import (
+    Placement,
+    PlacementInfeasible,
+    make_context,
+    pattern_candidates,
+    fit_centers,
+    milp_high,
+    optimize_placement,
+    lattice_void_radius,
+    paint_labels,
+    sphere_masks,
+    void_masks,
+    lattice_rods,
+    theoretical_packing_ratio,
+    compute_placement,
+    placement_summary,
+    clear_placement_cache,
+    triadic_rgb,
+    lattice_aux_color,
+)
+
 __all__ = [
     # Geometry
     'load_ct_series_as_sitk_image',
@@ -171,6 +194,27 @@ __all__ = [
     'OperationExecutionError',
     'execute_operation',
     'supported_operation_ids',
+
+    # SFRT lattice primitives
+    'sfert',
+    'Placement',
+    'PlacementInfeasible',
+    'make_context',
+    'pattern_candidates',
+    'fit_centers',
+    'milp_high',
+    'optimize_placement',
+    'lattice_void_radius',
+    'paint_labels',
+    'sphere_masks',
+    'void_masks',
+    'lattice_rods',
+    'theoretical_packing_ratio',
+    'triadic_rgb',
+    'lattice_aux_color',
+    'compute_placement',
+    'placement_summary',
+    'clear_placement_cache',
 ]
 
 __version__ = '1.0.0'

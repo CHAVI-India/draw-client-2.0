@@ -11,6 +11,7 @@ from dicom_handler.models import DICOMSeries
 from dicom_handler.utils.structure_generation import (
     OperationExecutionError,
     execute_operation,
+    lattice_aux_color,
 )
 
 from ..models import PipelineRule
@@ -119,6 +120,10 @@ class SegmentationEngine:
             "intermediate_rois": [],
             "failed_rules": [],
         }
+        # Names of auxiliary ROIs written by the most recent run_rule call
+        # (SFRT Lattice Sphere/Rods high/low/voids/core/inverse). Read by the
+        # callers (job_service / inline runner) for approval bookkeeping.
+        self.last_aux_roi_names: List[str] = []
 
     @classmethod
     def from_workdir(cls, workdir_root: str) -> "SegmentationEngine":
@@ -355,6 +360,17 @@ class SegmentationEngine:
             names.add(config.avoid)
             return names
 
+        if rt in ("LATTICE_SPHERE", "LATTICE_RODS"):
+            accessor = "lattice_sphere_config" if rt == "LATTICE_SPHERE" else "lattice_rods_config"
+            config = getattr(rule, accessor, None)
+            if config is None or not config.source:
+                raise RuleEvaluationError(
+                    f"{rt} rule '{rule.name}' needs a source structure "
+                    "(the source field is empty)."
+                )
+            names.add(config.source)
+            return names
+
         return names
 
     def _evaluate_rule(self, rule: PipelineRule) -> sitk.Image:
@@ -378,6 +394,10 @@ class SegmentationEngine:
             return self._evaluate_expand_subtract_rule(rule)
         if rule.rule_type == "AVOID_MARGIN":
             return self._evaluate_avoid_margin_rule(rule)
+        if rule.rule_type == "LATTICE_SPHERE":
+            return self._evaluate_lattice_sphere_rule(rule)
+        if rule.rule_type == "LATTICE_RODS":
+            return self._evaluate_lattice_rods_rule(rule)
         raise RuleEvaluationError(f"Unknown rule type: {rule.rule_type}")
 
     def _empty_mask(self) -> sitk.Image:
@@ -531,6 +551,99 @@ class SegmentationEngine:
         roles = {"source": source_mask, "avoid": avoid_mask}
         return execute_operation("avoid_margin", roles, params)
 
+    # ---- SFRT lattice rules ("Lattice Sphere" / "Lattice Rods") ----------
+
+    _SPHERE_PARAM_FIELDS = (
+        "pattern", "radius_mm", "spacing_mm", "x_shift_mm", "y_shift_mm",
+        "lateral_spacing_factor", "full_sphere_pct", "optimize_high_spheres",
+        "optimize_seed", "optimize_coarse", "optimize_fine",
+        "optimize_time_fast_s", "optimize_time_final_s", "full_shell_only",
+    )
+
+    def _lattice_sphere_params(self, config) -> Dict[str, Any]:
+        """Build the catalog/sfert param dict from a LatticeSphere config.
+
+        One dict is shared by the primary + all aux sphere ops so they hit the
+        same sfert placement cache entry (the optimizer runs exactly once).
+        """
+        return {f: getattr(config, f) for f in self._SPHERE_PARAM_FIELDS}
+
+    @staticmethod
+    def _mask_nonempty(mask: sitk.Image) -> bool:
+        return bool(np.any(sitk.GetArrayFromImage(mask) > 0))
+
+    def _evaluate_lattice_sphere_rule(self, rule: PipelineRule) -> sitk.Image:
+        """Lattice Sphere: fill source with a close-packed sphere lattice."""
+        config = rule.lattice_sphere_config
+        source_mask = self.available_masks[config.source]
+        self._ensure_mask_not_empty(source_mask, config.source)
+        roles = {"source": source_mask}
+        return execute_operation(
+            "lattice_sphere", roles, self._lattice_sphere_params(config),
+            image=self.image,
+        )
+
+    def _evaluate_lattice_rods_rule(self, rule: PipelineRule) -> sitk.Image:
+        """Lattice Rods: fill source with a 2D grid of cylindrical rods."""
+        config = rule.lattice_rods_config
+        source_mask = self.available_masks[config.source]
+        self._ensure_mask_not_empty(source_mask, config.source)
+        params = {
+            "radius_mm": config.radius_mm,
+            "spacing_x_mm": config.spacing_x_mm,
+            "spacing_y_mm": config.spacing_y_mm,
+            "offset_x_mm": config.offset_x_mm,
+            "offset_y_mm": config.offset_y_mm,
+            "tilt_x_deg": config.tilt_x_deg,
+            "tilt_y_deg": config.tilt_y_deg,
+            "center_x_mm": config.center_x_mm,
+            "center_y_mm": config.center_y_mm,
+            "z_start": config.z_start,
+            "z_end": config.z_end,
+        }
+        roles = {"source": source_mask}
+        return execute_operation("lattice_rods", roles, params, image=self.image)
+
+    def _lattice_aux_outputs(self, rule: PipelineRule, source_mask: sitk.Image, primary_mask: sitk.Image) -> Dict[str, sitk.Image]:
+        """Evaluate the requested, non-empty auxiliary SFRT outputs.
+
+        Returns an ordered ``{suffix: mask}`` mapping, where suffix is one of
+        ``High`` / ``Low`` / ``Voids`` / ``CoreVoid`` / ``Inverse``. Only
+        outputs the config requests AND that are non-empty are returned, so
+        empty ROIs are never written. Aux sphere ops reuse the primary op's
+        cached placement (same source mask + params), so the optimizer is not
+        re-run.
+        """
+        out: Dict[str, sitk.Image] = {}
+        if rule.rule_type == "LATTICE_SPHERE":
+            config = rule.lattice_sphere_config
+            params = self._lattice_sphere_params(config)
+            roles = {"source": source_mask}
+            if config.optimize_high_spheres:
+                high = execute_operation("lattice_high", roles, params, image=self.image)
+                if self._mask_nonempty(high):
+                    out["High"] = high
+                low = execute_operation("lattice_low", roles, params, image=self.image)
+                if self._mask_nonempty(low):
+                    out["Low"] = low
+            if config.create_voids:
+                voids = execute_operation("lattice_voids", roles, params, image=self.image)
+                if self._mask_nonempty(voids):
+                    out["Voids"] = voids
+                core = execute_operation("lattice_core_voids", roles, params, image=self.image)
+                if self._mask_nonempty(core):
+                    out["CoreVoid"] = core
+        elif rule.rule_type == "LATTICE_RODS":
+            config = rule.lattice_rods_config
+            if config.create_inverse:
+                inverse = execute_operation(
+                    "subtract", {"primary": source_mask, "others": [primary_mask]},
+                    {},
+                )
+                if self._mask_nonempty(inverse):
+                    out["Inverse"] = inverse
+        return out
+
     def _evaluate_crop_rule(self, rule: PipelineRule) -> sitk.Image:
         config = rule.crop_config
         source_mask = self.available_masks[config.source]
@@ -607,7 +720,25 @@ class SegmentationEngine:
                 f"Rule '{rule.name}' ({rule.rule_type}) failed: {e}"
             ) from e
         self.available_masks[rule.name] = mask
-        return self._add_rule_output_to_rtstruct(rule, mask)
+        primary_name = self._add_rule_output_to_rtstruct(rule, mask)
+        # SFRT auxiliary outputs (Lattice Sphere high/low/voids/core, Lattice
+        # Rods inverse). Written only for CREATE_NEW/REPLACE rules; recorded in
+        # self.last_aux_roi_names for approval bookkeeping.
+        self.last_aux_roi_names = []
+        if rule.rule_type in ("LATTICE_SPHERE", "LATTICE_RODS") and \
+                rule.output_action != "INTERMEDIATE":
+            source_name = self._resolve_source_name(rule)
+            source_mask = self.available_masks[source_name]
+            try:
+                aux = self._lattice_aux_outputs(rule, source_mask, mask)
+            except OperationExecutionError as e:
+                raise RuleEvaluationError(
+                    f"Rule '{rule.name}' ({rule.rule_type}) aux outputs failed: {e}"
+                ) from e
+            for suffix, aux_mask in aux.items():
+                aux_name = self._add_aux_roi(rule, primary_name, suffix, aux_mask)
+                self.last_aux_roi_names.append(aux_name)
+        return primary_name
 
     def _ensure_mask_not_empty(self, mask: sitk.Image, name: str) -> None:
         """Raise a clear error if a referenced structure mask contains no voxels."""
@@ -643,6 +774,9 @@ class SegmentationEngine:
 
         self.available_masks[name] = mask
         roi_type = rule.output_roi_type or "ORGAN"
+        # Lattice rules always produce PTV ROIs (the UI hides the type picker).
+        if rule.rule_type in ("LATTICE_SPHERE", "LATTICE_RODS"):
+            roi_type = "PTV"
         # When a rule leaves color/type unset, inherit them from its primary
         # source structure so a derived PTV keeps the PTV's color/type instead
         # of falling back to the yellow / ORGAN default.
@@ -661,6 +795,52 @@ class SegmentationEngine:
             color,
             roi_type=roi_type,
             replace_existing=(rule.output_action == "REPLACE_EXISTING"),
+        )
+        return name
+
+    def _add_aux_roi(self, rule: PipelineRule, base_name: str, suffix: str, mask: sitk.Image) -> str:
+        """Write one SFRT auxiliary ROI named ``{base_name}_{suffix}``.
+
+        Always CREATE_NEW with the same dedup rule as the primary. Inherits the
+        rule's color/type, falling back to the source structure's (exactly like
+        the primary). Returns the (possibly dedup-suffixed) name written.
+        """
+        base = f"{base_name}_{suffix}"
+        if len(base) > RULE_NAME_LIMIT:
+            base = base[:RULE_NAME_LIMIT]
+        if base in self.rtstruct.get_roi_names():
+            n = 1
+            while f"{base}_{n}" in self.rtstruct.get_roi_names():
+                n += 1
+            name = _trim_to_limit(base, n, RULE_NAME_LIMIT)
+        else:
+            name = base
+        if rule.rule_type in ("LATTICE_SPHERE", "LATTICE_RODS"):
+            # The derived ROIs get a triadic colour derived from the rule's base
+            # colour (the user picks one colour; the engine derives the triad),
+            # and are PTV. No source-inheritance for the aux ROIs.
+            base_color = self._parse_color(rule.output_color)
+            color = list(lattice_aux_color(base_color, suffix))
+            roi_type = "PTV"
+        else:
+            color = self._parse_color(rule.output_color)
+            roi_type = rule.output_roi_type or "ORGAN"
+            if not rule.output_color or not rule.output_roi_type:
+                source_name = self._resolve_source_name(rule)
+                if source_name:
+                    src_color, src_type = self._read_roi_color_type(source_name)
+                    if not rule.output_color and src_color:
+                        color = src_color
+                    if not rule.output_roi_type and src_type:
+                        roi_type = src_type
+        self.available_masks[name] = mask
+        add_mask_as_roi(
+            self.rtstruct,
+            mask,
+            name,
+            color,
+            roi_type=roi_type,
+            replace_existing=False,
         )
         return name
 
@@ -689,6 +869,8 @@ class SegmentationEngine:
             "OVERLAP": "overlap_config",
             "EXPAND_SUBTRACT": "expand_subtract_config",
             "AVOID_MARGIN": "avoid_margin_config",
+            "LATTICE_SPHERE": "lattice_sphere_config",
+            "LATTICE_RODS": "lattice_rods_config",
         }.get(rule.rule_type)
         if accessor:
             config = getattr(rule, accessor, None)
