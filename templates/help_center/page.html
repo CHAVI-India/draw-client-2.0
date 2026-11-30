@@ -1,0 +1,13 @@
+{% extends 'help_center/base_help.html' %}
+
+{% block help_content %}
+<div class="help-prose max-w-3xl">
+    <h1>{{ doc.title }}</h1>
+    <p class="help-meta">
+        Updated {{ doc.updated }}
+        · {% if doc.status == 'draft' %}Draft{% else %}Reviewed{% endif %}
+        · {{ doc.summary }}
+    </p>
+    {{ html_body|safe }}
+</div>
+{% endblock %}

@@ -145,7 +145,7 @@ Parameters (see `LatticeSphereRuleConfig`):
 | `x_shift_mm`, `y_shift_mm`, `lateral_spacing_factor` | manual lattice placement (X/Y shift, X/Y lateral factor). |
 | `full_sphere_pct` | a sphere is kept only if ≥ this % of its area is inside the source (the EDT fit test). |
 | `create_voids` | always on (no UI toggle): void (valley) spheres are attempted and `{name}_Voids` is written when the spheres are not touching (spacing > 2·radius). |
-| `optimize_high_spheres` + optimizer block | run the perfect‑colouring High/Low split + interior‑depth offset search and emit `{name}_High` / `{name}_Low` (on by default; the `full_shell_only` / `optimize_time_*` fields are accepted but ignored). |
+| `optimize_high_spheres` + optimizer block | run the perfect‑colouring High/Low split + interior‑depth offset search and emit `{name}_High` / `{name}_Low` (on by default; the optimizer has `optimize_seed` / `optimize_coarse` / `optimize_fine` — there is no solver, so no time limits or full‑shell flag). |
 
 `{name}_CoreVoid` (the central void in each 4‑sphere tetrahedron, pattern ≥ 3) is
 emitted when the spacing is large enough; it is derived from the voids by a

@@ -1,0 +1,21 @@
+/* Typography for rendered help Markdown (.help-prose) */
+.help-prose { color: #374151; line-height: 1.65; font-size: 0.95rem; }
+.help-prose h1 { font-size: 1.9rem; font-weight: 700; color: #111827; margin: 0 0 .75rem; line-height: 1.2; }
+.help-prose h2 { font-size: 1.35rem; font-weight: 600; color: #111827; margin: 1.75rem 0 .5rem; padding-bottom: .25rem; border-bottom: 1px solid #e5e7eb; }
+.help-prose h3 { font-size: 1.1rem; font-weight: 600; color: #1f2937; margin: 1.25rem 0 .4rem; }
+.help-prose p { margin: .65rem 0; }
+.help-prose ul, .help-prose ol { margin: .65rem 0; padding-left: 1.4rem; }
+.help-prose li { margin: .3rem 0; }
+.help-prose ul { list-style: disc; }
+.help-prose ol { list-style: decimal; }
+.help-prose a { color: #2563eb; text-decoration: underline; }
+.help-prose code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: .25rem; padding: .1rem .3rem; font-size: .85em; }
+.help-prose pre { background: #0b1526; color: #e5e7eb; border-radius: .5rem; padding: .9rem 1rem; overflow-x: auto; margin: .9rem 0; }
+.help-prose pre code { background: transparent; border: 0; padding: 0; color: inherit; }
+.help-prose table { width: 100%; border-collapse: collapse; margin: .9rem 0; font-size: .9rem; }
+.help-prose th { text-align: left; background: #f9fafb; }
+.help-prose th, .help-prose td { border: 1px solid #e5e7eb; padding: .5rem .65rem; }
+.help-prose img { max-width: 100%; border: 1px solid #e5e7eb; border-radius: .5rem; margin: .9rem 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.help-prose blockquote { border-left: 3px solid #f59e0b; background: #fffbeb; padding: .6rem .9rem; margin: .9rem 0; border-radius: 0 .375rem .375rem 0; color: #92400e; }
+.help-prose hr { border: 0; border-top: 1px solid #e5e7eb; margin: 1.5rem 0; }
+.help-meta { color: #6b7280; font-size: .85rem; margin-bottom: 1.25rem; padding-bottom: .75rem; border-bottom: 1px solid #f3f4f6; }
