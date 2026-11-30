@@ -1,6 +1,7 @@
 from django.test import TestCase
 from django.urls import reverse
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 from django.test import override_settings
 
@@ -120,3 +121,53 @@ class NavbarHelpLinkTest(TestCase):
     def test_home_page_shows_help_link(self):
         response = self.client.get("/")
         self.assertContains(response, '<a href="/help/"')
+
+
+STALE_DOC = """---
+title: Stale Doc
+summary: s
+updated: 2020-01-01
+---
+body
+"""
+
+
+@override_settings(HELP_DOCS_ROOT=tempfile.gettempdir() + "/hc-status")
+class HelpStatusTest(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tmp = Path(tempfile.gettempdir() + "/hc-status")
+        if cls.tmp.exists():
+            import shutil
+            shutil.rmtree(cls.tmp)
+        (cls.tmp / "how-to").mkdir(parents=True)
+        (cls.tmp / "how-to" / "fresh.md").write_text(
+            "---\ntitle: Fresh Doc\nsummary: s\nupdated: %s\n---\nbody\n"
+            % date.today().isoformat(),
+            encoding="utf-8",
+        )
+        (cls.tmp / "how-to" / "stale.md").write_text(STALE_DOC, encoding="utf-8")
+
+    def test_status_requires_staff(self):
+        from django.contrib.auth.models import User
+        user = User.objects.create_user("nobody", password="pw", is_staff=False)
+        self.client.force_login(user)
+        response = self.client.get("/help/status/")
+        # staff_member_required redirects non-staff to the admin login page
+        self.assertIn(response.status_code, (302, 403))
+
+    def test_status_forbidden_for_anonymous(self):
+        response = self.client.get("/help/status/")
+        self.assertIn(response.status_code, (302, 403))
+
+    def test_status_lists_docs_with_stale_flag(self):
+        from django.contrib.auth.models import User
+        user = User.objects.create_user("staff1", password="pw", is_staff=True)
+        self.client.force_login(user)
+        response = self.client.get("/help/status/")
+        self.assertContains(response, "Fresh Doc")
+        self.assertContains(response, "Stale Doc")
+        self.assertContains(response, 'id="doc-status-table"')
+        # the stale row carries the marker
+        self.assertContains(response, 'data-stale="true"')
