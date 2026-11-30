@@ -467,11 +467,6 @@ def optimize_placement(
     seed: int = 0,
     n_coarse: int = 30,
     n_fine: int = 15,
-    # -- accepted for backward compatibility; no longer used (the assignment is
-    #    now the closed-form perfect-colouring, and each search trial is O(n)) --
-    time_fast_s: float = 1.0,      # noqa: ARG001
-    time_final_s: float = 30.0,    # noqa: ARG001
-    full_shell_only: bool = True,  # noqa: ARG001
 ) -> Placement:
     """Centroid-align, then (optionally) search the best lattice offset.
 
@@ -1005,9 +1000,7 @@ def compute_placement(source_mask: sitk.Image, params: Dict) -> Placement:
     Cached (LRU) per (source mask, params) so the aux ops share the result.
     ``params``: pattern, radius_mm, spacing_mm, lateral_spacing_factor,
     x_shift_mm, y_shift_mm, full_sphere_pct, optimize_high_spheres,
-    optimize_seed, optimize_coarse, optimize_fine. (``optimize_time_*`` and
-    ``full_shell_only`` are accepted but ignored -- the High/Low assignment is
-    now the closed-form perfect-colouring, not a time-limited MILP.)
+    optimize_seed, optimize_coarse, optimize_fine.
     """
     key = _placement_cache_key(source_mask, params)
     cached = _PLACEMENT_CACHE.get(key)
@@ -1042,9 +1035,6 @@ def compute_placement(source_mask: sitk.Image, params: Dict) -> Placement:
         seed=int(params.get("optimize_seed", 0) or 0),
         n_coarse=int(params.get("optimize_coarse", 30) or 0),
         n_fine=int(params.get("optimize_fine", 15) or 0),
-        time_fast_s=float(params.get("optimize_time_fast_s", 1.0) or 1.0),
-        time_final_s=float(params.get("optimize_time_final_s", 30.0) or 30.0),
-        full_shell_only=bool(params.get("full_shell_only", True)),
     )
     _PLACEMENT_CACHE[key] = placement
     if len(_PLACEMENT_CACHE) > _PLACEMENT_CACHE_MAX:

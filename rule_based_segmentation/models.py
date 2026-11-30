@@ -592,10 +592,12 @@ class AvoidMarginRuleConfig(models.Model):
 class LatticeSphereRuleConfig(models.Model):
     """Configuration for a LATTICE_SPHERE rule (SFRT Lattice Sphere).
 
-    Fills ``source`` with a close-packed lattice of spheres. The optimizer
-    (MILP high-set + lattice-shift search, §6.11) is ON by default; the
-    auxiliary outputs (high/low/voids/core) are derived from the rule's
-    ``name`` (see SFRT_INTEGRATION_PLAN §6.4).
+    Fills ``source`` with a close-packed lattice of spheres. The optimizer is
+    ON by default: a closed-form **perfect-colouring** splits the lattice into
+    a maximum High/Low independent set (no two adjacent spheres both High) and
+    an **interior-depth offset search** places the High peaks deep in the organ
+    (SFRT_INTEGRATION_PLAN §6.11). The auxiliary outputs (high/low/voids/core)
+    are derived from the rule's ``name`` (see §6.4).
     """
 
     PATTERN_CHOICES = [
@@ -621,14 +623,13 @@ class LatticeSphereRuleConfig(models.Model):
     full_sphere_pct = models.FloatField(default=100.0)
     # Aux-void outputs (single {name}_Voids structure + optional _CoreVoid).
     create_voids = models.BooleanField(default=True)
-    # Optimizer block (§6.11).
+    # Optimizer block (§6.11): interior-depth offset search over the lattice
+    # (the High/Low split itself is a closed-form perfect-colouring, not a
+    # solver — so there are no per-trial time limits or a full-shell filter).
     optimize_high_spheres = models.BooleanField(default=True)
     optimize_seed = models.PositiveIntegerField(default=0)
     optimize_coarse = models.PositiveIntegerField(default=30)
     optimize_fine = models.PositiveIntegerField(default=15)
-    optimize_time_fast_s = models.FloatField(default=1.0)
-    optimize_time_final_s = models.FloatField(default=30.0)
-    full_shell_only = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

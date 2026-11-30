@@ -108,9 +108,7 @@ class LatticeRealDataTests(TestCase):
             pipeline_rule=rule, source="LUNG_RT", pattern="HCP",
             radius_mm=2.5, spacing_mm=5.0, full_sphere_pct=100.0,
             optimize_high_spheres=True, optimize_seed=0,
-            optimize_coarse=6, optimize_fine=3,
-            optimize_time_fast_s=0.5, optimize_time_final_s=8.0,
-            full_shell_only=True)
+            optimize_coarse=6, optimize_fine=3)
 
         primary = eng.run_rule(rule)
         self.assertEqual(primary, "Lattice")

@@ -360,9 +360,6 @@ def _sfert_sphere_params(params: Dict[str, Any]) -> Dict[str, Any]:
         "optimize_seed": int(p.get("optimize_seed", 0) or 0),
         "optimize_coarse": int(p.get("optimize_coarse", 30) or 0),
         "optimize_fine": int(p.get("optimize_fine", 15) or 0),
-        "optimize_time_fast_s": float(p.get("optimize_time_fast_s", 5.0) or 5.0),
-        "optimize_time_final_s": float(p.get("optimize_time_final_s", 60.0) or 60.0),
-        "full_shell_only": bool(p.get("full_shell_only", True)),
     }
 
 

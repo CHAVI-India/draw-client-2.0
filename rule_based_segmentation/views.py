@@ -1099,9 +1099,6 @@ def _duplicate_rule(pipeline, rule):
             optimize_seed=old_config.optimize_seed,
             optimize_coarse=old_config.optimize_coarse,
             optimize_fine=old_config.optimize_fine,
-            optimize_time_fast_s=old_config.optimize_time_fast_s,
-            optimize_time_final_s=old_config.optimize_time_final_s,
-            full_shell_only=old_config.full_shell_only,
         )
     elif rule.rule_type == "LATTICE_RODS":
         old_config = rule.lattice_rods_config

@@ -557,7 +557,6 @@ class SegmentationEngine:
         "pattern", "radius_mm", "spacing_mm", "x_shift_mm", "y_shift_mm",
         "lateral_spacing_factor", "full_sphere_pct", "optimize_high_spheres",
         "optimize_seed", "optimize_coarse", "optimize_fine",
-        "optimize_time_fast_s", "optimize_time_final_s", "full_shell_only",
     )
 
     def _lattice_sphere_params(self, config) -> Dict[str, Any]:

@@ -113,9 +113,8 @@ class EvaluateRuleTests(TestCase):
             pipeline=pipeline, order=1, rule_type="LATTICE_SPHERE", name="Lattice")
         LatticeSphereRuleConfig.objects.create(
             pipeline_rule=rule, source="src", pattern="HCP",
-            radius_mm=7.5, spacing_mm=15.0, full_shell_only=False,
-            optimize_coarse=8, optimize_fine=4,
-            optimize_time_fast_s=5.0, optimize_time_final_s=8.0)
+            radius_mm=7.5, spacing_mm=15.0,
+            optimize_coarse=8, optimize_fine=4)
         eng = _EngineHarness.build({"src": src}, src)
         mask = eng._evaluate_lattice_sphere_rule(rule)
         arr = sitk.GetArrayFromImage(mask) > 0
@@ -143,8 +142,7 @@ class AuxOutputsTests(TestCase):
         rule = PipelineRule.objects.create(
             pipeline=pipeline, order=1, rule_type="LATTICE_SPHERE", name="Lattice")
         fields = dict(source="src", pattern="HCP", radius_mm=7.5, spacing_mm=15.0,
-                      full_shell_only=False, optimize_coarse=8, optimize_fine=4,
-                      optimize_time_fast_s=5.0, optimize_time_final_s=8.0)
+                      optimize_coarse=8, optimize_fine=4)
         fields.update(overrides)
         LatticeSphereRuleConfig.objects.create(pipeline_rule=rule, **fields)
         return rule
@@ -247,8 +245,7 @@ class RunRuleAuxTests(TestCase):
             pipeline=pipeline, order=1, rule_type="LATTICE_SPHERE", name=name,
             output_action="CREATE_NEW", output_color="255\\0\\0")
         fields = dict(source="PTV", pattern="HCP", radius_mm=7.5, spacing_mm=15.0,
-                      full_shell_only=False, optimize_coarse=10, optimize_fine=5,
-                      optimize_time_fast_s=5.0, optimize_time_final_s=10.0)
+                      optimize_coarse=10, optimize_fine=5)
         fields.update(cfg)
         LatticeSphereRuleConfig.objects.create(pipeline_rule=rule, **fields)
         return rule

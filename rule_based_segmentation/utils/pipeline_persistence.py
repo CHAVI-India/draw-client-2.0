@@ -442,9 +442,6 @@ def _save_lattice_sphere_config(rule, config):
         optimize_seed=config.get("optimize_seed", 0),
         optimize_coarse=config.get("optimize_coarse", 30),
         optimize_fine=config.get("optimize_fine", 15),
-        optimize_time_fast_s=config.get("optimize_time_fast_s", 5.0),
-        optimize_time_final_s=config.get("optimize_time_final_s", 60.0),
-        full_shell_only=config.get("full_shell_only", True),
     )
 
 
@@ -674,9 +671,6 @@ def rule_to_json(rule):
             "optimize_seed": cfg.optimize_seed,
             "optimize_coarse": cfg.optimize_coarse,
             "optimize_fine": cfg.optimize_fine,
-            "optimize_time_fast_s": cfg.optimize_time_fast_s,
-            "optimize_time_final_s": cfg.optimize_time_final_s,
-            "full_shell_only": cfg.full_shell_only,
         }
     elif rule.rule_type == "LATTICE_RODS":
         cfg = rule.lattice_rods_config

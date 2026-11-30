@@ -257,9 +257,6 @@
             optimize_seed: 0,
             optimize_coarse: 30,
             optimize_fine: 15,
-            optimize_time_fast_s: 1.0,
-            optimize_time_final_s: 30.0,
-            full_shell_only: true,
           };
         case "LATTICE_RODS":
           return {
@@ -1238,7 +1235,7 @@
               <input type="checkbox" id="rbs-ls-optimize" ${cfg.optimize_high_spheres ? "checked" : ""} class="mt-0.5 rounded border-gray-300">
               <div>
                 <label for="rbs-ls-optimize" class="text-sm font-medium text-gray-800">Optimize high-sphere placement</label>
-                ${help("Choose which spheres are high-dose so that no two high spheres touch (a maximum independent set, solved with MILP) and search for the best lattice shift. When on, a <b>High</b> and a <b>Low</b> ROI are created.")}
+                ${help("Splits the lattice into a <b>High</b> and a <b>Low</b> ROI. <b>Which spheres are High</b> is a fixed maximum-density pattern — no two neighbouring spheres are both High (about 1 in 4 for HCP/FCC, 1 in 2 for simple cubic). <b>Where the lattice sits</b> is then optimised: the whole lattice is slid within one lattice spacing, and the offset that places the High spheres <i>deepest inside the organ</i> (farthest from its boundary) is kept. It starts from the centred position, so the result is never worse than simply centring the lattice. When on, a <b>High</b> and a <b>Low</b> ROI are created.")}
               </div>
             </div>
             <details id="rbs-ls-optimizer-details" class="mt-3 ${optOpen}">
@@ -1258,23 +1255,6 @@
                   <label class="${label}">Fine refinement steps</label>
                   <input type="number" step="1" min="0" id="rbs-ls-opt-fine" value="${cfg.optimize_fine}" class="${num}">
                   ${help("How many local refinement steps to run around the best shift found.")}
-                </div>
-                <div>
-                  <label class="${label}">Fast solve time limit (s)</label>
-                  <input type="number" step="0.5" min="0" id="rbs-ls-opt-fast" value="${cfg.optimize_time_fast_s}" class="${num}">
-                  ${help("Time limit (seconds) for each trial solve during the shift search.")}
-                </div>
-                <div>
-                  <label class="${label}">Final solve time limit (s)</label>
-                  <input type="number" step="1" min="0" id="rbs-ls-opt-final" value="${cfg.optimize_time_final_s}" class="${num}">
-                  ${help("Time limit (seconds) for the final solve on the best shift — the longer solve that fixes the High/Low split.")}
-                </div>
-                <div>
-                  <label class="flex items-center space-x-2 text-sm text-gray-700 pt-6">
-                    <input type="checkbox" id="rbs-ls-full-shell" ${cfg.full_shell_only ? "checked" : ""} class="rounded border-gray-300">
-                    <span>Full-shell spheres only</span>
-                  </label>
-                  ${help("Only allow interior spheres (a full set of neighbours) to be high. Edge spheres (partly embedded in the structure boundary) are never made high.")}
                 </div>
               </div>
             </details>
@@ -1366,6 +1346,9 @@
               <input type="checkbox" id="rbs-lr-create-inverse" ${cfg.create_inverse ? "checked" : ""} class="rounded border-gray-300">
               <label for="rbs-lr-create-inverse" class="text-sm text-gray-700">Create inverse ROI (source − rods)</label>
             </div>
+          </div>
+          <div>
+            ${help("The <b>inverse</b> is the part of the source that the rods do <b>not</b> cover (source minus rods). It is written as a separate ROI and is useful as an avoidance structure between the rods. Leave unchecked if you only need the rods.")}
           </div>
         </div>
       `;
@@ -1652,10 +1635,6 @@
           cfg.optimize_seed = parseInt(this._getValue("#rbs-ls-opt-seed")) || 0;
           cfg.optimize_coarse = parseInt(this._getValue("#rbs-ls-opt-coarse")) || 0;
           cfg.optimize_fine = parseInt(this._getValue("#rbs-ls-opt-fine")) || 0;
-          cfg.optimize_time_fast_s = parseFloat(this._getValue("#rbs-ls-opt-fast")) || 0;
-          cfg.optimize_time_final_s = parseFloat(this._getValue("#rbs-ls-opt-final")) || 0;
-          const shell = this.container.querySelector("#rbs-ls-full-shell");
-          cfg.full_shell_only = shell ? shell.checked : true;
           break;
         }
         case "LATTICE_RODS": {

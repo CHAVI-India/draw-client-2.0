@@ -342,10 +342,6 @@ def validate_lattice_sphere_rule(rule):
         v = getattr(config, field)
         if v is not None and v < 0:
             raise ValidationError({field: f"{field} must be >= 0."})
-    for field in ("optimize_time_fast_s", "optimize_time_final_s"):
-        v = getattr(config, field)
-        if v is not None and v < 0:
-            raise ValidationError({field: f"{field} must be >= 0 s."})
 
 
 def validate_lattice_rods_rule(rule):

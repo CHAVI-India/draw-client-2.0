@@ -191,9 +191,6 @@ def _sfert_sphere_params() -> List["Parameter"]:
         Parameter("optimize_seed", "Optimizer seed", "number", 0, 0, 1),
         Parameter("optimize_coarse", "Coarse search trials", "number", 30, 0, 1),
         Parameter("optimize_fine", "Fine refinement steps", "number", 15, 0, 1),
-        Parameter("optimize_time_fast_s", "Fast solve time limit (s)", "number", 5.0, 0.1, 0.5),
-        Parameter("optimize_time_final_s", "Final solve time limit (s)", "number", 60.0, 0.0, 1.0),
-        Parameter("full_shell_only", "Full-shell spheres only (high)", "boolean", True),
     ]
 
 

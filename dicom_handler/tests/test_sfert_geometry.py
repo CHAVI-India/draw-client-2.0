@@ -338,15 +338,13 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(int((arr_v & arr_all).sum()), 0)
 
     def test_touching_high_low_split(self):
-        # Ball ROI, s = 2r (touching HCP) -> MILP must split into high+low.
+        # Ball ROI, s = 2r (touching HCP) -> the colouring splits into high+low.
         src = _ball(radius=45.0)
         params = {
             "pattern": "HCP", "radius_mm": 7.5, "spacing_mm": 15.0,
             "lateral_spacing_factor": 1.0, "x_shift_mm": 0.0, "y_shift_mm": 0.0,
             "full_sphere_pct": 100.0, "optimize_high_spheres": True,
             "optimize_seed": 0, "optimize_coarse": 8, "optimize_fine": 4,
-            "optimize_time_fast_s": 5.0, "optimize_time_final_s": 10.0,
-            "full_shell_only": False,  # small ROI: allow edge spheres as high
         }
         all_m, high_m, low_m = sfert.sphere_masks(src, params)
         arr_all = sitk.GetArrayFromImage(all_m) > 0
@@ -365,8 +363,6 @@ class EndToEndTests(unittest.TestCase):
             "lateral_spacing_factor": 1.0, "x_shift_mm": 0.0, "y_shift_mm": 0.0,
             "full_sphere_pct": 100.0, "optimize_high_spheres": True,
             "optimize_seed": 42, "optimize_coarse": 8, "optimize_fine": 4,
-            "optimize_time_fast_s": 5.0, "optimize_time_final_s": 10.0,
-            "full_shell_only": False,
         }
         p1 = sfert.compute_placement(src, params)
         p2 = sfert.compute_placement(src, params)  # cache hit
@@ -386,8 +382,7 @@ class EndToEndTests(unittest.TestCase):
         src = _ball(radius=45.0)
         params = {"pattern": "HCP", "radius_mm": 7.5, "spacing_mm": 30.0,
                   "optimize_high_spheres": True, "optimize_coarse": 6,
-                  "optimize_fine": 3, "optimize_time_fast_s": 5.0,
-                  "optimize_time_final_s": 8.0}
+                  "optimize_fine": 3}
         s = sfert.placement_summary(src, params)
         for k in ("pattern", "spheres", "high_spheres", "spheres_voxels",
                   "high_spheres_voxels", "source_voxels", "packing_realized",
