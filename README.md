@@ -22,6 +22,31 @@ This is a revamped version of the DRAW Client with the following enhancements:
 5. PostgresSQL (https://www.postgresql.org/)
 6. Python (https://www.python.org/)
 
+# Help Center (in-app user documentation)
+
+End-user help lives at **Help** in the top navigation (any user, including
+anonymous). Content is Diátaxis-organized Markdown in `docs/help/`:
+
+- `docs/help/tutorials/`   — learning-oriented first steps
+- `docs/help/how-to/`      — task-oriented guides (primary)
+- `docs/help/reference/`   — pages, fields, statuses, glossary, operations
+- `docs/help/explanation/` — concepts and background
+- `docs/help/img/`         — screenshots (naming: `<area>-<page>-<state>.png`)
+
+Maintenance rules:
+1. When a UI feature changes, update the affected help doc in the same PR and
+   bump its `updated:` date (frontmatter).
+2. Recapture changed screenshots into `docs/help/img/` (convention:
+   `docs/help/img/README.md`); mask patient data.
+3. Run `./venv/bin/python manage.py check_docs` — it must pass (validates
+   frontmatter, image links, internal links). CI runs the same check.
+4. Staff can see freshness at `/help/status/` (stale = >180 days old).
+5. The template audit and confusing-areas register (C1–C17) is
+   `docs/help-audit-2026-11-30.md` — re-audit when adding a major feature.
+
+See `docs/help/README.md` for the full authoring guide (frontmatter schema,
+quadrant choice, screenshot checklist, new-feature checklist).
+
 # Getting Started
 
 ## Local Installation 
