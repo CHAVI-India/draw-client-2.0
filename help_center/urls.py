@@ -5,5 +5,6 @@ app_name = "help_center"
 
 urlpatterns = [
     path("", views.help_index, name="help_index"),
-    # help_status, help_img and help_page are added in Tasks 3 and 4.
+    path("img/<path:img_path>", views.help_img, name="help_img"),
+    path("<section>/<slug:slug>/", views.help_page, name="help_page"),
 ]
