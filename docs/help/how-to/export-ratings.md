@@ -18,8 +18,8 @@ them as a CSV for analysis, audit, or the model-improvement dataset.*
 
 ## Steps
 
-1. From **Segmentation Configuration → Structure Analysis → RT Structure
-   Ratings**, open the ratings list.
+1. From **Segmentation Configuration → RT Structure Ratings**, open the
+   ratings list.
    - The counter card shows **Total Rated RT Structures**.
    - Each row is one rated RT structure set: **Patient ID / Name**, **Series
      UID**, **Review Date**, **Assessor**, **Overall Rating** (e.g. 8/10), and

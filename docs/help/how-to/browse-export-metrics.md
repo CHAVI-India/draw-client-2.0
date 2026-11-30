@@ -20,8 +20,8 @@ numbers to CSV.*
 
 ## Steps
 
-1. From **Segmentation Configuration → Structure Analysis → Spatial Overlap**,
-   open **All Metrics** (the "All Spatial Overlap Metrics" page).
+1. From **Segmentation Configuration → Comparisons**, click **View All
+   Metrics** (the "All Spatial Overlap Metrics" page).
 2. Read the table. Each row is one metric with:
    - **Metric ID** and **Metric Type** (the named metric, e.g. *Dice
      Similarity Coefficient*, *Mean Distance to Conformity*),

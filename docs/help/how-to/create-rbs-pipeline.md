@@ -20,8 +20,7 @@ with other users if you mark it public.*
 
 ## Steps
 
-1. From **Segmentation Configuration → Structure Analysis → Rule-Based
-   Segmentation → Pipelines**, click **+ New Pipeline**.
+1. From **Segmentation Configuration → Pipelines**, click **+ New Pipeline**.
    ![Pipeline editor](img/rbs-pipeline-form.png)
 2. **Pipeline details.** Set the **Pipeline Name** and optional
    **Description**. Tick **Public (visible to all authenticated users)** to

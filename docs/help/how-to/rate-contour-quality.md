@@ -72,9 +72,9 @@ There are three places ratings appear. Use the one that fits your workflow:
 - **View ratings** (per series) shows the recorded assessor, date, overall
   quality, modification level, time, and per-structure details:
   ![Series ratings](img/ratings-series-detail.jpeg)
-- **Segmentation Configuration → Structure Analysis → RT Structure Ratings**
-  lists every rating in the system and can be exported to CSV —
-  see [Export RT structure ratings](/help/how-to/export-ratings/).
+- **Segmentation Configuration → RT Structure Ratings** lists every rating in
+  the system and can be exported to CSV — see
+  [Export RT structure ratings](/help/how-to/export-ratings/).
 
 Before using any automatically generated contours for treatment planning, verify
 them per [Safety & verification](/help/explanation/safety-and-verification/).

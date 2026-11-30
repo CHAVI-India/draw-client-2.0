@@ -22,8 +22,7 @@ structure set.*
 
 ## Steps
 
-1. From **Segmentation Configuration → Structure Analysis → Rule-Based
-   Segmentation → Pipelines**, click **Run** on the pipeline's row.
+1. From **Segmentation Configuration → Pipelines**, click **Run** on the pipeline's row.
 2. **Select RTStruct Input** — choose one of three:
    - **Upload a new RTStruct** — choose a DICOM RT structure file
      (**Choose File**).

@@ -21,8 +21,9 @@ workflow.*
 
 ## Steps
 
-1. From **Segmentation Configuration → Structure Analysis → Spatial Overlap
-   → Compare**, open **Compare Autosegmented with Reference RT Structure**.
+1. From **Segmentation Configuration → RTStructs**, click **Compare with
+   Reference** to open the **Compare Autosegmented with Reference RT Structure**
+   workflow.
    ![Step 1 — select the series](img/overlap-compare-step1.png)
    The **Workflow Steps** bar shows the four stages:
    1 **Select Series** → 2 **Upload Reference** → 3 **Select VOI Pairs** →
