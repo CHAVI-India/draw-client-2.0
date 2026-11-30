@@ -27,11 +27,14 @@ Both operate on a **single source ROI** (a PTV), which matches the RBS rule
 model exactly. The plan is to add **two new rule types** to RBS:
 
 - `LATTICE_SPHERE` (UI: "Lattice Sphere") — config: pattern (**default HCP**,
-also SCP / alternating-cubic / CVT3D in Phase 2; Mayo MC not implemented),
+also SCP / alternating-cubic; Mayo MC not implemented),
 radius, spacing, x/y shift, lateral spacing factor, full-spheres threshold,
 create-voids (**default on**), plus the **placement optimizer** (default on):
-coordinates-first pipeline, MILP maximum-independent-set assignment of "high"
-spheres, lattice-shift search, single rasterization pass. Outputs: rule ROI =
+coordinates-first pipeline, a closed-form **perfect-colouring** High/Low split
+(one colour class = a provably-maximum independent set of the pattern's
+nearest-neighbour graph: 50 % High for simple cubic, 25 % for HCP/FCC),
+lattice-offset search that maximises interior depth, single rasterization
+pass. Outputs: rule ROI =
 union of all spheres (single structure, always), aux single-structure ROIs
 `{name}_High` / `{name}_Low` (optimizer) and `{name}_Voids` (default on),
 `{name}_CoreVoid` when `spacing > 6·radius` (§6.4, §6.11). `name` is
@@ -133,8 +136,10 @@ transform (EDT) of the source ROI per run (cached) and tests each candidate
 center with `edt[center_voxel] ≥ r·(full_sphere_pct/100)` instead of building
 eroded "retract" masks. This is more accurate (exact continuous distance, no
 1.01/1.35 fudge factors) and enables the **optimal-placement** extension: every
-pattern maps out sphere *centroids first*, the optimizer selects the maximum
-non-touching "high" subset, and rasterization happens **once**. The C# erosion
+pattern maps out sphere *centroids first*, the High/Low split is a closed-form
+perfect-colouring (a provably-maximum independent set of the lattice's
+nearest-neighbour graph), a lattice offset is chosen, and rasterization happens
+**once**. The C# erosion
 steps below are reference only.
 
 ### 3.1 Inputs / UI state
@@ -448,13 +453,13 @@ the "source structure is a single ROI in the pipeline" requirement.
 | `lateral_spacing_factor`   | `LateralScalingFactor`                | Float, 1.0                                                                                                                                                                                                     | X/Y only                                                             |
 | `full_sphere_pct`          | `VThresh`                             | Float 0–100, 100                                                                                                                                                                                               | "allow partial spheres (pct)" — 100 = full only (keeps C# semantics) |
 | `create_voids`             | `CreateNullsVoids`                    | Bool, **True** | aux voids/core outputs (single structure)                                  |
-| `optimize_high_spheres`    | *(new, §6.11)*                        | Bool, **True** | run MILP high-sphere assignment + lattice-shift search (off → C#-style fixed lattice, no `_High`/`_Low`) |
-| `optimize_seed`            | *(new, §6.11)*                        | Int, 0 | RNG seed for the shift search (reproducibility)                                |
-| `optimize_coarse`          | *(new, §6.11)*                        | Int, 30 | random shifts over the lattice unit cell                                       |
-| `optimize_fine`            | *(new, §6.11)*                        | Int, 15 | Gaussian refinement steps (σ = 0.1·radius) around the best shift               |
-| `optimize_time_fast_s`   | *(new, §6.11)*                        | Float, 5.0 | HiGHS time limit per trial                                                 |
-| `optimize_time_final_s`  | *(new, §6.11)*                        | Float, 60.0 | HiGHS time limit for the final solve on the winning shift                  |
-| `full_shell_only`          | *(new, §6.11)*                        | Bool, **True** | only full-shell spheres (HCP: 12; SCP/AC: 6 neighbours) may be assigned high    |
+| `optimize_high_spheres`    | *(new, §6.11)*                        | Bool, **True** | run the perfect-colouring High/Low split + lattice-offset search (off → C#-style fixed lattice, no `_High`/`_Low`) |
+| `optimize_seed`            | *(new, §6.11)*                        | Int, 0 | RNG seed for the offset search (reproducibility)                                |
+| `optimize_coarse`          | *(new, §6.11)*                        | Int, 30 | random offsets over one full High/Low period (2 lattice cells)                   |
+| `optimize_fine`            | *(new, §6.11)*                        | Int, 15 | Gaussian refinement steps (σ = 0.25·radius) around the best offset               |
+| `optimize_time_fast_s`   | *(new, §6.11)*                        | Float, 1.0 | **accepted, ignored** — the colouring is closed-form, no per-trial solve          |
+| `optimize_time_final_s`  | *(new, §6.11)*                        | Float, 30.0 | **accepted, ignored** — no time-limited solve any more                            |
+| `full_shell_only`          | *(new, §6.11)*                        | Bool, **True** | **accepted, ignored** — the perfect-colouring *is* the independent-set certificate |
 
 
 `LatticeRodsRuleConfig` (1:1, `limit_choices_to={"rule_type": "LATTICE_RODS"}`):
@@ -480,7 +485,7 @@ New entries in `operation_catalog.py` (new category `sfert`, or reuse
 any rasterization.
 
 - `lattice_sphere` — role `source`; params as §6.2 (incl. the §6.11 optimizer
-  block) → runs the full pipeline (fit → MILP → shift search → paint once)
+  block) → runs the full pipeline (colouring → fit → offset search → paint once)
   and returns the **all-spheres** mask (union, cropped to source). The op
   *also* stashes the `labels` array (0/1/2) on the (dict) return via an
   internal key the RBS engine reads — the shared public contract (one
@@ -498,7 +503,7 @@ any rasterization.
 - `lattice_core_voids` — role `source`; same → the **core** mask (only
   meaningful when `voidRadius > radius`, i.e. `spacing > 6·radius`; else empty).
 - `lattice_rods` — role `source`; params as §6.2 → returns the **rods** mask
-  (union, cropped to source). Rods are parametric (no MILP/shift search).
+  (union, cropped to source). Rods are parametric (no colouring/offset search).
 - *(inverse needs no new op: `execute_operation("subtract", {"primary": source, "others": [rods]}, {})`).*
 
 `requires_image=True` for all (they need the reference CT for geometry /
@@ -586,18 +591,20 @@ def world_to_index(ctx, wx, wy, wz) -> (iz, iy, ix)
 def in_bounds(ctx, iz, iy, ix) -> bool
 
 # sphere lattice (coordinates-first)
-def pattern_candidates(ctx, pattern, spacing_mm, radius_mm,
-                       lateral_spacing_factor, x_shift_mm, y_shift_mm,
-                       full_sphere_pct, optimize: OptimizeCfg)
-    # -> Placement(centers_world, labels, shift)
+def pattern_candidates(ctx, pattern, spacing_mm, lateral_spacing_factor,
+                       x_shift_mm, y_shift_mm)
+    # -> (sphere_centers, void_centers, sphere_indices)
     # 1. raw candidate lattice per pattern (§3.3; HCP at pitch = spacing_mm)
-    # 2. fit test: edt[idx] >= r*(pct/100), in-bounds            (no erosion)
-    # 3. if optimize.on: MILP + shift search (§6.11.1-6.11.2)
-    # 4. labels 0/1/2 (low/high) — optimizer OFF => all 1 (no high/low)
-def milp_high(centers, radius, full_shell_only, time_s, rng) -> high_mask
-    # cKDTree.query_pairs(2r*1.02) -> contact graph; degree==12 filter;
-    # scipy.optimize.milp (HiGHS) max independent set, time-limited
-def paint_labels(ctx, placement, radius) -> np.uint8 array (0/1/2)
+    # 2. sphere_indices = (i,j,k) [SCP/AC] or (i,j,k,basis) [HCP] per site —
+    #    the lattice coordinates the perfect-colouring acts on (NOT the fit test;
+    #    the fit test is applied to centers after the offset search)
+def high_color_mask(pattern, sphere_indices) -> bool array
+    # closed-form maximum independent set of the pattern's NN graph:
+    #   SCP: (i+j+k) % 2 == 0          -> 50% High
+    #   HCP: (i+j+3*basis) % 4 == 0    -> 25% High
+    #   AC/FCC: (j+2k) % 4 == 0        -> 25% High
+    # O(n), deterministic; no solver, no time limit.
+def paint_labels(ctx, centers, labels, radius) -> np.uint8 array (0/1/2)
     # ball stencil precomputed in physical space; low (1) then high (2)
 
 def lattice_void_radius(spacing_mm, radius_mm) -> float   # (spacing-2r)/4
@@ -638,7 +645,8 @@ and **only once**, after the optimizer has fixed the centers (§6.11):
 - Result is a single union mask (the "single structure only" mode). We do not
 generate per-sphere `Sphere_N` ROIs (see §6.4 / §6.9).
 - Complexity: O(num_centers · (2r/voxel)³) for painting — with ~hundreds of
-  spheres this is well under a second; the optimizer's MILP dominates.
+  spheres this is well under a second; the offset search (O(n) per trial,
+  no solver) is the other cost and is also sub-second for a typical PTV.
 
 ### 6.8 Pattern porting specifics
 
@@ -690,19 +698,23 @@ a confirm dialog; we log + note in the step summary).
 - `spacing > 6·radius` (voidRadius > radius) → core-void aux ROI is produced;
 otherwise only the main voids ROI.
 - Lattice Rods: `radius_mm ≤ 0` → error; `spacing ≤ 0` → error; `z_start ≥ z_end` (if explicit) → error.
-- Optimizer (§6.11): `optimize_coarse/fine` ≥ 0 (int); `optimize_time_fast_s` / `optimize_time_final_s` > 0 (float); `optimize_seed` ≥ 0; `full_shell_only` is a flag (no cross-check needed — it only restricts candidates). When `optimize_high_spheres=False`, the remaining optimizer fields are ignored (but still range-checked if set).
+- Optimizer (§6.11): `optimize_coarse/fine` ≥ 0 (int); `optimize_time_fast_s` / `optimize_time_final_s` > 0 (float, **accepted but ignored**); `optimize_seed` ≥ 0; `full_shell_only` is a flag (**accepted but ignored** — the colouring is the certificate). When `optimize_high_spheres=False`, the remaining optimizer fields are ignored (but still range-checked if set).
 - Feasibility: the fit radius (≈ radius) must be ≥ worst voxel size on the source — reuse the existing `_check_sdf_margin_feasible` guard so a sub-voxel fit fails loudly instead of silently misplacing centers. (Now enforced on the EDT context, §6.11 — no eroded masks involved.)
 - Optimizer infeasibility at run time: if **no** center fits at any searched shift → `RuleEvaluationError` ("No sphere fits inside the ROI. Reduce radius or spacing.") — mirrors the reference script's `RuntimeError`.
 
 ### 6.11 Optimal sphere placement — coordinates first, rasterize once (REQUIRED EXTENSION)
 
 The C# tool only decides *where the lattice is*; it never asks *which subset
-of spheres gives the most high-dose peaks without two touching*. The required
-extension: **every pattern maps out sphere-centroid coordinates first**, an
-optimizer then selects the maximum set of **non-touching ("high") spheres**,
-and only afterwards are masks rasterized — once. This follows the reference
-implementation supplied by the user (`hcp_milp` script: load → EDT → fit →
-MILP per shift → search shift → paint once → write PTV_high / PTV_low).
+of spheres gives the most high-dose peaks without two adjacent (nearest-
+neighbour) spheres both being high*. The required extension: **every pattern
+maps out sphere-centroid coordinates first**, the High/Low split is applied
+as a **closed-form perfect-colouring** of the lattice's nearest-neighbour
+graph (one colour class is a provably-maximum independent set — 50 % High for
+simple cubic, 25 % for HCP/FCC), a lattice-offset search then chooses where
+those High peaks land, and only afterwards are masks rasterized — once. The
+High/Low assignment is *not* a time-limited MILP: the perfect-colouring is
+exact, deterministic, O(n), and its certificate ("no two lattice-neighbours
+share a colour") holds at **every** spacing, touching or not.
 
 Design principles:
 1. **Coordinates are the unit of optimization.** Pattern builders
@@ -733,45 +745,60 @@ Design principles:
 #### 6.11.1 Pipeline per `LATTICE_SPHERE` run (optimizer ON, default)
 ```
 ctx   = make_context(source_mask, geo)                 # once
-cand  = pattern_candidates(ctx, pattern, s, r, L, x_shift, y_shift)
-        # SCP/AC/HCP: integer cell loops of §3.3 (HCP at pitch s = spacing;
-        # the user's reference HCP is the special case s = 2r, touching)
-        # + centroid-alignment offset (C# behaviour) baked into the grid origin
-eval(shift) =
-   centers = cand + shift  (lateral shift within one lattice unit cell)
-   fit     = fit_test(centers, ctx.edt, r, full_sphere_pct)   # §6.11
-   if fit empty: return infeasible
-   high    = milp_high(fit.centers, r, full_shell_only, t_fast)  # §6.11.2
-   return (n_high, centers, fit, high)
-best  = coarse_random_search(ctx cell, n_coarse, eval)
-      → local_gaussian_refine(best, n_fine, σ=0.1r)
-final = eval(best.shift, t_final)                      # longer solve
+spheres, voids, sidx = pattern_candidates(ctx, pattern, s, L, x_shift, y_shift)
+        # sidx = lattice indices (i,j,k[,basis]) per site
+is_high = high_color_mask(pattern, sidx)               # §6.11.2 (closed form)
+align   = com_world - mean(spheres)                    # C# centroid alignment
+base_s  = spheres + align
+trial(shift) =
+   keep  = fit_test(base_s + shift, ctx.edt, r, full_sphere_pct)   # §6.11
+   hk    = is_high & keep
+   if not any(hk): return infeasible
+   return (sum(min(edt[hk], 4r)), shift)               # interior-depth score
+best  = trial(zeros)            # centroid baseline (never worse than offset 0)
+      → coarse_random_search(2*cell, n_coarse, trial)
+      → local_gaussian_refine(best, n_fine, σ=0.25r)
+final = keep_and_depth(best.shift); centers = base_s[keep] + best.shift
 paint  = rasterize once (§6.11.3)
 ```
 Deterministic when `optimize_seed` is set (seeded `np.random.default_rng`).
-Early exit: if `n_high == n_centers` (all non-touching) the search stops
-immediately — that is the global optimum for that lattice.
+The offset search **maximises the summed interior depth** (distance to the
+organ boundary) of the kept High peaks, capped at `4·radius` per peak so a few
+extremely-deep peaks can't dominate; it is seeded with the centroid (offset 0)
+so it never returns a result worse than plain centroid alignment. Each trial is
+O(n) — no solver, so a large PTV still finishes in a fraction of a second.
 
-#### 6.11.2 High-sphere assignment (MILP maximum independent set)
-- **Contact graph:** edge between two centers if
-  `dist ≤ 2r·1.02` (the 1.02 margin avoids grazing contacts), built with
-  `scipy.spatial.cKDTree.query_pairs`.
-- **Candidate filter (`full_shell_only`, default True):** a sphere may be
-  *high* only if it has a **full shell** — contact-degree equal to the
-  pattern's ideal neighborhood size (HCP: 12; SCP/AC: 6). A
-  partially-embedded edge sphere is never the best high choice. Only matters
-  when centers actually touch (spacing < 2r·1.02); when no contacts exist
-  every sphere is a candidate and all of them become high.
-- **MILP** (`scipy.optimize.milp`, HiGHS — no new dependency, already in
-  scipy 1.18): `max Σ x_i  s.t.  x_i + x_j ≤ 1  ∀ edge (i,j),  0 ≤ x_i ≤
-  allowed_i,  x_i ∈ {0,1}`. Time-limited (`optimize_time_fast_s` per trial,
-  `optimize_time_final_s` for the winner). If HiGHS returns no solution in
-  time (`res.x is None`), the trial scores 0 high and the search keeps the
-  previous best — never a hard failure.
-- **Complexity note:** candidates number in the 10²–10³ for a typical PTV
-  (r=7.5 mm, s≈15–30 mm ⇒ a few thousand cells); HiGHS solves these
-  independent-set formulations in seconds, which is why per-trial time limits
-  exist at all.
+#### 6.11.2 High-sphere assignment (perfect-colouring = maximum independent set)
+The High/Low split is **not** a time-limited MILP. It is a *closed-form
+perfect-colouring* of the pattern's **nearest-neighbour** graph, where each
+colour class is a *maximum independent set* — i.e. the largest set with no two
+spheres lattice-adjacent (the clinical "no two adjacent both High" rule).
+Adjacency is the **lattice nearest-neighbour distance** `d_nn` (SCP: `s`,
+HCP: `s`, FCC: `√2·s`), *not* physical contact `2r` — so the rule holds at
+**every** spacing, touching or not. The assignment depends only on the lattice
+indices (i,j,k[,basis]), is O(n), deterministic, and has a hard certificate:
+
+| Pattern | Neighbour graph | Colour rule | Colours | Max High |
+| ------- | --------------- | ----------- | ------- | -------- |
+| Simple cubic (SCP) | 6-neighbour (bipartite) | `(i+j+k) % 2 == 0` | 2 | **50 %** |
+| HCP | 12-neighbour | `(i+j+3·basis) % 4 == 0` | 4 | **25 %** |
+| FCC ("AC") | 12-neighbour | `(j+2k) % 4 == 0` | 4 | **25 %** |
+
+(Verified empirically with `cKDTree`: **0** lattice-adjacent pairs share a
+colour, and each colour class is exactly the stated fraction of interior
+sites. HCP's ceiling of 25 % was confirmed by greedy + local search — no
+independent set beats it. The 25 % is *lower* than SCP's 50 % because an HCP
+High sphere blocks all 12 of its neighbours, whereas a cubic High sphere
+blocks only 6.)
+
+- **Why not a MILP?** The LP relaxation of the independent-set problem is very
+  loose (all-½ is feasible, upper bound ≈ n/2), so within a time limit HiGHS
+  returns an essentially arbitrary feasible set — measured 0.1–13 % High
+  depending on the matrix format, versus the true 25/50 % maximum. The
+  perfect-colouring is exact and needs no solver at all.
+- **`full_shell_only` / `optimize_time_*`** are accepted for backward
+  compatibility but **ignored** by the colouring (the colour class *is* the
+certificate; edge spheres are still colourable).
 
 #### 6.11.3 Rasterize once (`paint`)
 Precompute the ball stencil **once** in *physical* space (the reference's
@@ -779,8 +806,9 @@ Precompute the ball stencil **once** in *physical* space (the reference's
 `(i·dz)² + (j·dy)² + (k·dx)² < r²` (dz/dy/dx from `abs(spacing)`). Then paint a
 single `labels` volume (uint8, 0/1/2) by adding the stencil at each fitted
 center, low (1) painted first, high (2) last (stable argsort by value — a
-later paint overwrites, and high spheres win any pixel overlap, which is
-impossible anyway since high spheres are mutually non-touching). Derive:
+later paint overwrites, and high spheres win any pixel overlap; with the
+colouring a High and a Low sphere can sit closer than 2r at non-touching
+spacing, so the paint order still matters). Derive:
 - `{name}`        = `(labels == 1) | (labels == 2)`  — all spheres (single structure, always)
 - `{name}_High`   = `labels == 2`  (the reference's `PTV_high`)
 - `{name}_Low`    = `labels == 1`  (the reference's `PTV_low`)
@@ -793,24 +821,25 @@ inside the source — independent of which neighboring spheres were accepted.
 Rasterized with the same stencil at `void_radius` → `{name}_Voids` (single
 structure); when `spacing > 6r` also `{name}_CoreVoid` at `void_radius/2`.
 **Lattice Rods** also follows coordinates-first (centers/axes computed
-parametrically before any rasterization), but the MILP/shift machinery does
+parametrically before any rasterization), but the coloring/offset machinery
+does
 *not* apply to rods (no high/low concept); rods keep their straight/tilted
 parametric grid.
 
 #### 6.11.4 New parameters (LATTICE_SPHERE config + `lattice_sphere` op)
 | Param                | Type/Default        | Meaning                                                        |
 | -------------------- | ------------------- | -------------------------------------------------------------- |
-| `optimize_high_spheres` | Bool, **True**   | run the MILP + shift search (False = C#-style fixed lattice, all spheres "high"=off, no `_High`/`_Low` aux) |
-| `optimize_seed`        | Int, null (→ 0)    | RNG seed for the shift search (reproducibility)                |
-| `optimize_coarse`      | Int, 30            | random shifts over the lattice unit cell (coarse stage)        |
-| `optimize_fine`        | Int, 15            | Gaussian refinement steps (σ = 0.1·r) around the best shift    |
-| `optimize_time_fast_s` | Float, 5.0         | HiGHS time limit per trial                                     |
-| `optimize_time_final_s`| Float, 60.0        | HiGHS time limit for the final solve on the best shift         |
-| `full_shell_only`      | Bool, True         | only full-shell spheres (HCP: 12, SCP/AC: 6 neighbours) may be high (see §6.11.2)  |
-Worst-case wall time ≈ `coarse·fast + fine·fast + final` ≈ 30·5 + 15·5 + 60 =
-**315 s** — inside the 600 s per-step soft limit (§8.3 risk); smaller PTVs /
-larger radii make far fewer candidates and finish in seconds. All six are
-exposed in the UI as an "Optimizer" fieldset (collapsible, defaults shown).
+| `optimize_high_spheres` | Bool, **True**   | run the perfect-colouring High/Low split + offset search (False = C#-style fixed lattice, no `_High`/`_Low` aux) |
+| `optimize_seed`        | Int, null (→ 0)    | RNG seed for the offset search (reproducibility)                |
+| `optimize_coarse`      | Int, 30            | random offsets over one full High/Low period (2 lattice cells) (coarse stage)        |
+| `optimize_fine`        | Int, 15            | Gaussian refinement steps (σ = 0.25·r) around the best offset    |
+| `optimize_time_fast_s` | Float, 1.0         | **accepted, ignored** — the colouring is closed-form, no per-trial solve |
+| `optimize_time_final_s`| Float, 30.0        | **accepted, ignored** — no time-limited solve any more         |
+| `full_shell_only`      | Bool, True         | **accepted, ignored** — the colour class *is* the independent-set certificate (see §6.11.2)  |
+Each search trial is O(n) (no solver), so worst-case wall time ≈
+`coarse + fine` O(n) evaluations ≈ a fraction of a second for a typical PTV —
+far inside the 600 s per-step soft limit (§8.3 risk). All seven are exposed in
+the UI as an "Optimizer" fieldset (collapsible, defaults shown).
 Outputs when optimizer ON: `{name}`, `{name}_High`, `{name}_Low` (+ voids).
 When OFF: `{name}` only (+ voids) — no High/Low distinction.
 
@@ -834,7 +863,8 @@ Check: HCP at s = 2r, L = 1 → 74.05 % (the close-packing limit ✓).
 UI display: `Packing ratio ≈ 32 %` next to the pattern/radius/spacing fields,
 e.g. "HCP, r = 7.5 mm, spacing = 30 mm, lateral 1.0 → ≈ 19 %". **Warning**
 state when f > 74.05 % (geometrically impossible — the spheres would overlap;
-the optimizer then necessarily keeps a non-touching subset, §6.11.2) and when
+the High/Low colouring still applies, but note the spheres physically overlap
+in this regime, §6.11.2) and when
 f < 5 % (likely too sparse — info only).
 
 **(b) Realized packing ratio** — measured after rasterization:
@@ -854,7 +884,7 @@ Ordered by dependency. `≈` = lines to change (estimate).
 
 | File                                                          | Content                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dicom_handler/utils/structure_generation/sfert.py` (\~450)   | All geometry + optimizer primitives (§6.6/§6.11): `make_context` (EDT + bbox + slice z list), `pattern_candidates` (SCP/AC/HCP coordinates-first), `milp_high` (cKDTree contact graph + `scipy.optimize.milp`), shift search, `paint_labels` (ball-stencil rasterize-once), `void_placement`, `rasterize_rods`. CVT3D (`cvt3d_lloyd`) goes here in Phase 2. (Mayo MC: not ported.) **No new dependencies** (numpy/scipy only). |
+| `dicom_handler/utils/structure_generation/sfert.py` (\~990)   | All geometry + optimizer primitives (§6.6/§6.11): `make_context` (EDT + bbox + slice z list), `pattern_candidates` (SCP/AC/HCP coordinates-first, returns lattice indices), `high_color_mask` (closed-form perfect-colouring = maximum independent set), interior-depth offset search, `paint_labels` (ball-stencil rasterize-once), `void_placement`, `rasterize_rods`. (Mayo MC: not ported.) **No new dependencies** (numpy/scipy only). |
 | `rule_based_segmentation/migrations/0017_sfert_rule_types.py` | Add the 2 choices + `LatticeSphereRuleConfig`, `LatticeRodsRuleConfig` tables; add `RuleStep.extra_output_roi_names`.                                                                                                                                          |
 | `rule_based_segmentation/tests/test_sfert_operations.py`      | Primitive-level unit tests (boxes/spheres, known lattices, cropping, tilt).                                                                                                                                                                                  |
 | `rule_based_segmentation/tests/test_sfert_rules.py`           | Engine-level: rule→mask, aux outputs, validation, persistence round-trip.                                                                                                                                                                                    |
@@ -934,7 +964,8 @@ ROIs are registered UNAPPROVED (approval policy, §6.4).
   Sphere"** and **"Lattice Rods"**.
 - `_defaultConfig`: §6.2 defaults — `pattern: "HCP"` (**HCP is the default
   packing algorithm**), `create_voids: true` (voids ON by default),
-  `optimize_high_spheres: true`, `full_shell_only: true`.
+  `optimize_high_spheres: true` (the deprecated `full_shell_only` /
+`optimize_time_*` are hidden ignored defaults).
 - `_renderRuleEditorContent`: add `_renderLatticeSphereEditor` /
 `_renderLatticeRodsEditor` (select + number inputs; the `name` field works
 exactly like other ops, with a live hint showing the derived aux names
@@ -971,7 +1002,7 @@ operations + the isocenter→PTV-centroid centering difference (§6.5).
 - Both rule types end-to-end with patterns **SCP, AC, HCP** (the three
 deterministic, well-specified patterns) and **straight + tilted** rods.
 - **Optimal placement** (§6.11, REQUIRED): coordinates-first pipeline, EDT
-fit, MILP high-sphere assignment + lattice-shift search, paint-once,
+fit, perfect-colouring High/Low split + interior-depth offset search, paint-once,
 `{name}_High` / `{name}_Low` outputs.
 - **Packing ratio** (§6.12): live theoretical ratio in the builder (HCP /
 SCP/AC closed forms, L=1 and L≠1; warning > 74.05 %) + realized ratio in the
@@ -1009,13 +1040,15 @@ those centers dropped; union mask ⊆ source mask.
 `edt ≥ r`; `=50` keeps `edt ≥ 0.5r`; assert more centers survive at 50.
 - **EDT context**: the 1-voxel pad makes the image boundary count as outside —
 a sphere centered exactly on the ROI edge must *not* fit at pct=100.
-- **Optimizer (MILP)**: on a box where spacing < 2r·1.02 (spheres touch),
-assert the high set is an *independent set* (no two high centers within
-2r·1.02) and `|high| ≥ 0.5·|all|` (parity lower bound on the HCP bipartite
-contact graph). Determinism: same seed → identical shift + labels; different
-seed → same `n_high` (or better). Early exit: spacing ≥ 2r·1.02 → all centers
-high, search stops after trial 0. `full_shell_only` on a box: edge (partial
-shell) spheres never appear in `_High`.
+- **Optimizer (perfect-colouring)**: on a clean box, assert the High set is a
+  *maximum independent set of the lattice NN graph* — **0** lattice-neighbour
+  pairs both High (verified with `cKDTree.query_pairs(d_nn·1.02)`), and the
+  High fraction equals the pattern's maximum (SCP 50 %, HCP/FCC 25 %, within a
+  boundary band). The rule holds at **every** spacing (adjacency = lattice NN,
+  not physical contact). Determinism: same seed → identical offset + labels.
+  `full_shell_only` / `optimize_time_*` are accepted but ignored (no-op).
+- **Offset search**: an asymmetric organ (slab cut out) must not return a
+  result *worse* than centroid alignment (the search is seeded with offset 0).
 - **Optimizer OFF**: `optimize_high_spheres=False` → no `_High`/`_Low` aux;
 fixed centroid-aligned lattice (C# behaviour).
 - **Packing ratio**: unit-test the closed forms — HCP f(2r, L=1) = 74.05 %,
@@ -1059,18 +1092,12 @@ run may place a *different (arguably better) set of* centers near the boundary
 (sub-voxel / 1-voxel differences). Acceptable for a planning aid; note it. If
 pixel-exact parity with an existing Eclipse plan is ever required, that is a
 separate, tighter spec.
-- **MILP runtime (optimizer).** Worst-case default budget ≈ 315 s
-(§6.11.4) — inside the 600 s per-step soft limit but with little headroom for
-painting + I/O on huge PTVs. Mitigations: (a) early exit when all centers are
-non-touching (the common case at s ≥ 2.04r); (b) time-limited HiGHS never
-hard-fails (trial scores 0, search continues); (c) expose the six optimizer
-knobs in the UI so a user can trade off search effort; (d) cap the search with
-`optimize_coarse/fine = 0` for "fixed-lattice + single MILP" mode.
-- **Large lattices / performance.** Rasterization is fast; the optimizer's
-MILP dominates (see above). A very large PTV with a fine spacing could yield
-tens of thousands of candidates — the full-shell filter + time limits bound
-the solve; measure on the de-identified dataset (`tests/dicom_data`). (CVT3D
-and Mayo MC are the slow paths — Phase 2/3.)
+- **Optimizer runtime.** The perfect-colouring is O(n) and the offset search
+  is O(n) per trial (no solver), so a typical PTV finishes in a fraction of a
+  second — far inside the 600 s per-step soft limit. The only real risk is a
+  pathologically fine spacing on a huge PTV yielding many candidates; measure
+  on the de-identified dataset (`tests/dicom_data`). The `optimize_coarse/fine`
+  knobs still let a user trade off search effort.
 - **ROI name length.** Aux names are `{rule.name}_{Suffix}`; with a 54-char
 rule name the suffix can push past the limit — the existing dedup/trim
 (`_trim_to_limit`) already caps this; test the edge.

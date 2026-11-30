@@ -128,9 +128,12 @@ equivalent, so task2 synthesis does not emit them).
 ### `LATTICE_SPHERE` — Lattice Sphere (SFRT)
 
 Fills the source with a 3D lattice of equal‑radius spheres. All accepted spheres
-form the primary output; an optional MILP + lattice‑shift search splits them into
-`{name}_High` / `{name}_Low`; optional void (valley) spheres form
-`{name}_Voids`.
+form the primary output; a closed‑form **perfect‑colouring** (one colour class =
+a provably‑maximum independent set of the lattice's nearest‑neighbour graph — 50 %
+High for SCP, 25 % for HCP/FCC) plus an **interior‑depth offset search** splits
+them into `{name}_High` / `{name}_Low`; optional void (valley) spheres form
+`{name}_Voids`. The High/Low split is applied at *every* spacing (adjacency is
+lattice nearest‑neighbour, not physical contact).
 
 Parameters (see `LatticeSphereRuleConfig`):
 
@@ -142,7 +145,7 @@ Parameters (see `LatticeSphereRuleConfig`):
 | `x_shift_mm`, `y_shift_mm`, `lateral_spacing_factor` | manual lattice placement (X/Y shift, X/Y lateral factor). |
 | `full_sphere_pct` | a sphere is kept only if ≥ this % of its area is inside the source (the EDT fit test). |
 | `create_voids` | always on (no UI toggle): void (valley) spheres are attempted and `{name}_Voids` is written when the spheres are not touching (spacing > 2·radius). |
-| `optimize_high_spheres` + optimizer block | run the MILP max‑independent‑set + shift search and emit `{name}_High` / `{name}_Low` (on when spheres touch). |
+| `optimize_high_spheres` + optimizer block | run the perfect‑colouring High/Low split + interior‑depth offset search and emit `{name}_High` / `{name}_Low` (on by default; the `full_shell_only` / `optimize_time_*` fields are accepted but ignored). |
 
 `{name}_CoreVoid` (the central void in each 4‑sphere tetrahedron, pattern ≥ 3) is
 emitted when the spacing is large enough; it is derived from the voids by a
@@ -206,7 +209,7 @@ and the module docstring of
   acceptance (empty + multi-op + ring + expand_subtract + contract).
 - `dicom_handler/tests/test_task2_additional_structures.py` — real task2 function.
 - `dicom_handler/tests/test_executor_deprecated.py` — legacy executor is deprecated.
-- `dicom_handler/tests/test_sfert_geometry.py` — Lattice primitives (context/EDT, pattern candidates, fit test, MILP, paint, voids, rods, packing ratio).
+- `dicom_handler/tests/test_sfert_geometry.py` — Lattice primitives (context/EDT, pattern candidates, fit test, perfect‑colouring High/Low split, paint, voids, rods, packing ratio).
 - `rule_based_segmentation/tests/test_sfert_rules.py` — Lattice rules end‑to‑end (aux ROIs, packing/optimizer summary, validators, persistence round‑trip).
 - `rule_based_segmentation/tests/test_sfert_realdata.py` — Lattice Sphere/Rods run for real through the production engine on the de‑identified thorax CT/RTStruct (real `LUNG_RT` ROI); skipped if the dataset is absent.
 

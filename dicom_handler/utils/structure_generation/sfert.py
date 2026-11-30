@@ -10,16 +10,27 @@ Design (see ``docs/SFRT_INTEGRATION_PLAN.md`` §6.11): **coordinates first,
 rasterize once** --
 
   1. :func:`make_context`        -- one EDT of the source ROI + geometry.
-  2. :func:`pattern_candidates`  -- raw sphere/void center coordinates (mm).
-  3. :func:`optimize_placement`  -- EDT fit test + MILP high-sphere assignment
-                                    + lattice-shift search (the expensive part).
+  2. :func:`pattern_candidates`  -- raw sphere/void center coordinates (mm) +
+                                    the lattice-site index of every sphere.
+  3. :func:`optimize_placement`  -- EDT fit test + perfect-colouring High/Low
+                                    assignment (a maximum independent set of the
+                                    pattern's neighbour graph, closed form) + an
+                                    interior-depth offset search (each trial is
+                                    O(n); no solver).
   4. :func:`paint_labels` / :func:`lattice_rods` -- rasterize the final
                                     centers/axes exactly once.
 
+High/Low rule: two *adjacent* (nearest-neighbour) spheres may never both be
+High. Each pattern's neighbour graph has a **perfect colouring**, so the High
+spheres are exactly one colour class -- a *closed-form* maximum independent set
+(50 % High for simple cubic, 25 % for HCP/FCC), valid at every lattice spacing
+and fully deterministic (no MILP, no randomisation in the assignment). The
+offset search then picks the lattice translation whose High peaks sit deepest
+in the (possibly irregular) organ, not merely at its centroid.
+
 Licensing: the source project is under a Varian Limited Use agreement, so this
 module is a clean re-implementation from the underlying mathematics (HCP/SCP/
-BCC lattice geometry, Lloyd-style shift search, maximum-independent-set
-assignment); no non-trivial code is copied.
+FCC lattice geometry + their perfect colourings); no non-trivial code is copied.
 """
 
 from __future__ import annotations
@@ -34,9 +45,6 @@ from typing import Dict, Optional, Tuple
 import numpy as np
 import SimpleITK as sitk
 from scipy.ndimage import center_of_mass, distance_transform_edt
-from scipy.optimize import Bounds, LinearConstraint, milp
-from scipy.sparse import coo_matrix
-from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
 
@@ -47,13 +55,11 @@ logger = logging.getLogger(__name__)
 S3 = math.sqrt(3.0)
 S83 = math.sqrt(8.0 / 3.0)  # ideal HCP c/a ratio (|a3| / |a1|)
 
-# Two spheres "touch" (contact-graph edge) when their centers are within
-# 2r * (1 + _TOUCH_EPS) -- the small margin avoids grazing contacts.
-_TOUCH_EPS = 0.02
-
-# Ideal full-shell contact degree per pattern (a fully-embedded sphere has this
-# many touching neighbours; boundary spheres have fewer and are never "high").
-_IDEAL_SHELL_DEGREE = {"HCP": 12, "SCP": 6, "AC": 12}
+# Cap on the per-peak interior depth used by the offset-search score, expressed
+# in units of the sphere radius: a High peak deeper than this is "as good as it
+# gets", so deeper peaks are not rewarded further (keeps the score ~count-like
+# while still preferring central over edge placements).
+_DEPTH_CAP_R = 4.0
 
 # Known closed-form close-packing fractions (L = 1, at the touching pitch).
 # HCP/FCC ~ 74.05 %, BCC ~ 68.02 %, SCP ~ 52.36 %.
@@ -216,11 +222,16 @@ def pattern_candidates(
     lateral_spacing_factor: float,
     x_shift_mm: float,
     y_shift_mm: float,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Raw candidate centers (world mm) for a pattern, anchored at the bbox.
 
-    Returns ``(sphere_centers, void_centers)`` each as ``(N, 3)`` world-mm
-    arrays. The grid is anchored at ``ctx.bbox_lo`` with a 2-cell padding past
+    Returns ``(sphere_centers, void_centers, sphere_indices)``. The first two
+    are ``(N, 3)`` world-mm arrays; ``sphere_indices`` is the integer lattice
+    index of every sphere -- ``(i, j, k)`` for SCP/AC, ``(i, j, k, b)`` for HCP
+    -- in the same row order as ``sphere_centers``. The indices label the
+    lattice sites and are what the High/Low perfect-colouring acts on.
+
+    The grid is anchored at ``ctx.bbox_lo`` with a 2-cell padding past
     ``ctx.bbox_hi`` (the C# behaviour); it is NOT yet centroid-aligned or
     fit-tested -- :func:`optimize_placement` does that.
 
@@ -242,20 +253,21 @@ def pattern_candidates(
     dx, dy, dz = hi - lo
 
     if pattern == "SCP":
-        spheres, voids = _scp_candidates(lo, dx, dy, dz, s, L)
+        spheres, voids, sidx = _scp_candidates(lo, dx, dy, dz, s, L)
     elif pattern == "AC":
-        spheres, voids = _ac_candidates(lo, dx, dy, dz, s, L)
+        spheres, voids, sidx = _ac_candidates(lo, dx, dy, dz, s, L)
     else:  # HCP
-        spheres, voids = _hcp_candidates(lo, dx, dy, dz, s, L)
+        spheres, voids, sidx = _hcp_candidates(lo, dx, dy, dz, s, L)
 
     # C# applies XShift/YShift laterally, after centroid alignment; that is
     # equivalent (a translation commutes with the mean-based alignment) to
-    # shifting the raw candidates here.
+    # shifting the raw candidates here. The indices label the lattice sites,
+    # which a translation does not change.
     if x_shift_mm or y_shift_mm:
         off = np.array([float(x_shift_mm), float(y_shift_mm), 0.0])
         spheres = spheres + off
         voids = voids + off
-    return spheres, voids
+    return spheres, voids, sidx
 
 
 def _grid_extents(dx, dy, dz, px, py, pz):
@@ -267,7 +279,11 @@ def _grid_extents(dx, dy, dz, px, py, pz):
 
 
 def _scp_candidates(lo, dx, dy, dz, s, L):
-    """Simple cubic: spheres on a cubic grid; voids at the half-cell offsets."""
+    """Simple cubic: spheres on a cubic grid; voids at the half-cell offsets.
+
+    Returns ``(spheres, voids, sphere_indices)`` with ``sphere_indices`` the
+    ``(i, j, k)`` grid index (C-order, matching the row order of ``spheres``).
+    """
     nx, ny, nz = _grid_extents(dx, dy, dz, s * L, s * L, s)
     i, j, k = np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij")
     pts = lo[None, None, None, :] + np.stack(
@@ -275,7 +291,8 @@ def _scp_candidates(lo, dx, dy, dz, s, L):
     )
     pts = pts.reshape(-1, 3)
     voids = pts + np.array([0.5 * s * L, 0.5 * s * L, 0.5 * s])
-    return pts, voids
+    idx = np.stack([i.ravel(), j.ravel(), k.ravel()], axis=1).astype(np.int64)
+    return pts, voids, idx
 
 
 def _ac_candidates(lo, dx, dy, dz, s, L):
@@ -293,9 +310,10 @@ def _ac_candidates(lo, dx, dy, dz, s, L):
     )
     pts = pts.reshape(-1, 3)
     parity = ((i + j + k) % 2).reshape(-1)  # match pts' C-order flattening
+    idx = np.stack([i.ravel(), j.ravel(), k.ravel()], axis=1).astype(np.int64)
     spheres = pts[parity == 0]
     voids = pts[parity == 1]
-    return spheres, voids
+    return spheres, voids, idx[parity == 0]
 
 
 def _hcp_candidates(lo, dx, dy, dz, s, L):
@@ -328,7 +346,13 @@ def _hcp_candidates(lo, dx, dy, dz, s, L):
 
     spheres = frac_points([(0.0, 0.0, 0.0), (1.0 / 3.0, 2.0 / 3.0, 0.5)])
     voids = frac_points([(2.0 / 3.0, 1.0 / 3.0, 0.25), (2.0 / 3.0, 1.0 / 3.0, 0.75)])
-    return spheres, voids
+    # Per-site lattice index (i, j, k, b): the two basis atoms are stacked
+    # (all b=0 first, then all b=1), each in C-order over (nx, ny, nz).
+    ijk = np.stack([i.ravel(), j.ravel(), k.ravel()], axis=1).astype(np.int64)
+    b0 = np.zeros((len(ijk), 1), dtype=np.int64)
+    b1 = np.ones((len(ijk), 1), dtype=np.int64)
+    idx = np.concatenate([np.hstack([ijk, b0]), np.hstack([ijk, b1])], axis=0)
+    return spheres, voids, idx
 
 
 def lattice_cell_extent(pattern: str, spacing_mm: float, lateral_spacing_factor: float):
@@ -383,7 +407,7 @@ def fit_centers(
 
 
 # ---------------------------------------------------------------------------
-# High-sphere assignment (MILP maximum independent set) + shift search
+# High/Low assignment (perfect-colouring maximum independent set) + offset search
 # ---------------------------------------------------------------------------
 
 
@@ -400,56 +424,32 @@ class Placement:
     packing_realized: float   # painted volume fraction (filled in by the caller)
 
 
-def milp_high(
-    centers: np.ndarray,
-    radius_mm: float,
-    ideal_degree: int,
-    full_shell_only: bool,
-    time_limit_s: float,
-) -> np.ndarray:
-    """Maximum set of mutually non-touching ("high") spheres.
+def high_color_mask(pattern: str, sphere_indices: np.ndarray) -> np.ndarray:
+    """Boolean ``(N,)`` mask: True where the lattice site is a **High** sphere.
 
-    Builds the contact graph (edge when center distance <= 2r·1.02) and solves
-    the maximum independent set as a MILP (HiGHS via ``scipy.optimize.milp``),
-    time-limited. ``full_shell_only`` restricts candidates to spheres with the
-    pattern's ideal number of neighbours (a full shell) -- a partially-embedded
-    edge sphere is never the best high choice.
+    The High spheres are one *colour class* of the pattern's perfect
+    colouring -- a closed-form maximum independent set of the pattern's
+    neighbour graph, so **no two nearest-neighbour spheres are both High**
+    (guaranteed by construction; no solver). The High fraction is:
 
-    Never hard-fails: if HiGHS returns nothing in time the result is "no
-    high spheres" (the search keeps its previous best).
+      * simple cubic (SCP): 50 %  --  ``c = (i+j+k) mod 2``
+      * FCC (AC) and HCP:   25 %  --  the 4-colourings below
+
+    Valid at every lattice spacing and every lateral factor (it acts on the
+    lattice indices, not the physical distances). ``sphere_indices`` is
+    ``(N, 3)`` = ``(i, j, k)`` for SCP/AC, or ``(N, 4)`` = ``(i, j, k, b)`` for
+    HCP (``b`` = which of the two basis atoms in the cell).
     """
-    n = len(centers)
-    if n == 0:
+    pattern = (pattern or "HCP").upper()
+    idx = np.asarray(sphere_indices, dtype=np.int64)
+    if idx.size == 0:
         return np.zeros(0, dtype=bool)
-    tree = cKDTree(centers)
-    pairs = np.asarray(
-        list(tree.query_pairs(2.0 * float(radius_mm) * (1.0 + _TOUCH_EPS))),
-        dtype=np.int64,
-    ).reshape(-1, 2)
-    if pairs.shape[0] == 0:
-        return np.ones(n, dtype=bool)  # nothing touches -> all can be high
-
-    degree = np.bincount(pairs.ravel(), minlength=n)
-    allowed = (degree == ideal_degree) if full_shell_only else np.ones(n, dtype=bool)
-    if not allowed.any():
-        return np.zeros(n, dtype=bool)
-
-    m = pairs.shape[0]
-    A = coo_matrix(
-        (np.ones(2 * m), (np.repeat(np.arange(m), 2), pairs.ravel())),
-        shape=(m, n),
-    )
-    res = milp(
-        -np.ones(n),
-        constraints=[LinearConstraint(A, -np.inf, 1.0)],
-        integrality=np.ones(n),
-        bounds=Bounds(0.0, allowed.astype(float)),
-        options={"time_limit": max(0.1, float(time_limit_s))},
-    )
-    if res.x is None:
-        logger.debug("MILP returned no solution within %.1fs; scoring 0 high", time_limit_s)
-        return np.zeros(n, dtype=bool)
-    return res.x > 0.5
+    if pattern == "SCP":
+        return (idx[:, 0] + idx[:, 1] + idx[:, 2]) % 2 == 0
+    if pattern == "AC":  # FCC (even-parity spheres of a cubic grid)
+        return (idx[:, 1] + 2 * idx[:, 2]) % 4 == 0
+    # HCP: idx is (i, j, k, b)
+    return (idx[:, 0] + idx[:, 1] + 3 * idx[:, 3]) % 4 == 0
 
 
 def optimize_placement(
@@ -457,6 +457,7 @@ def optimize_placement(
     sphere_centers: np.ndarray,
     void_centers: np.ndarray,
     *,
+    sphere_indices: np.ndarray,
     pattern: str,
     radius_mm: float,
     spacing_mm: float,
@@ -466,104 +467,132 @@ def optimize_placement(
     seed: int = 0,
     n_coarse: int = 30,
     n_fine: int = 15,
-    time_fast_s: float = 1.0,
-    time_final_s: float = 30.0,
-    full_shell_only: bool = True,
+    # -- accepted for backward compatibility; no longer used (the assignment is
+    #    now the closed-form perfect-colouring, and each search trial is O(n)) --
+    time_fast_s: float = 1.0,      # noqa: ARG001
+    time_final_s: float = 30.0,    # noqa: ARG001
+    full_shell_only: bool = True,  # noqa: ARG001
 ) -> Placement:
-    """Centroid-align, then (optionally) search the best lattice shift.
+    """Centroid-align, then (optionally) search the best lattice offset.
 
-    With ``optimize=True``: a coarse uniform random search over one lattice
-    unit cell, a local Gaussian refinement around the best shift, then a
-    final longer solve of the winner (the reference-script pipeline).
-    Deterministic for a given ``seed``. Early exit: a trial in which every
-    fitted sphere is non-touching is the global optimum and stops the search.
+    The High/Low split is the pattern's *perfect-colouring* (one colour class
+    = a maximum independent set of the neighbour graph: 50 % High for simple
+    cubic, 25 % for HCP/FCC). It is applied at *every* candidate offset; the
+    search only chooses the offset.
 
-    With ``optimize=False``: the fixed centroid-aligned lattice (C# behaviour),
-    no high/low distinction (all labels 1).
+    With ``optimize=True``: a seeded coarse search over one full High/Low
+    period (2 lattice cells) + a local refinement around the best offset. Each
+    offset is scored by the **summed interior depth** (distance to the organ
+    boundary) of the High peaks that fully fit -- so the winning offset places
+    the High peaks deepest in the (possibly irregular) organ, not merely at its
+    centroid. Deterministic for a given ``seed``.
+
+    With ``optimize=False``: the fixed centroid-aligned lattice (offset 0),
+    still carrying the High/Low colouring.
     """
     rng = np.random.default_rng(int(seed) if seed is not None else 0)
-    ideal = _IDEAL_SHELL_DEGREE.get((pattern or "HCP").upper(), 12)
-    # One lattice unit cell at the actual (laterally-scaled) pitch: shifting
-    # by this vector maps the lattice onto itself, so the search only needs
-    # to explore this box.
+    pattern = (pattern or "HCP").upper()
+    is_high = high_color_mask(pattern, sphere_indices)
     cell = lattice_cell_extent(pattern, spacing_mm, lateral_spacing_factor)
+    search_cell = 2.0 * cell  # one full High/Low period
     void_radius = lattice_void_radius(spacing_mm, radius_mm)
+    r_eff = float(radius_mm) * (float(full_sphere_pct) / 100.0)
+    depth_cap = _DEPTH_CAP_R * float(radius_mm)
+    nz, ny, nx = ctx.shape
 
     # Centroid alignment (C# behaviour): put the lattice centroid on the source COM.
     align = ctx.com_world - np.mean(sphere_centers, axis=0)
     base_s = sphere_centers + align
     base_v = void_centers + align
 
-    def do_fit(shift):
-        return fit_centers(ctx, base_s + shift, radius_mm, full_sphere_pct)
+    def keep_and_depth(shift):
+        """(kept_mask, summed interior depth of kept High peaks) at ``shift``.
+
+        ``kept_mask`` is over the N raw lattice sites; depth is -1.0 when no
+        High peak fully fits (an invalid candidate).
+        """
+        idx = ctx.world_to_index(base_s + shift)
+        ok = (
+            (idx[:, 0] >= 0) & (idx[:, 0] < nz)
+            & (idx[:, 1] >= 0) & (idx[:, 1] < ny)
+            & (idx[:, 2] >= 0) & (idx[:, 2] < nx)
+        )
+        keep = np.zeros(len(idx), dtype=bool)
+        if ok.any():
+            keep[ok] = ctx.edt[idx[ok, 0], idx[ok, 1], idx[ok, 2]] >= r_eff - 1e-9
+        hk = is_high & keep
+        if not hk.any():
+            return keep, -1.0
+        d = ctx.edt[idx[hk, 0], idx[hk, 1], idx[hk, 2]]
+        return keep, float(np.sum(np.minimum(d, depth_cap)))
 
     if not optimize:
-        centers, _ = do_fit(np.zeros(3))
+        keep, _ = keep_and_depth(np.zeros(3))
+        centers = base_s[keep]
         if centers.size == 0:
             raise PlacementInfeasible(
                 "No sphere fits inside the ROI. Reduce radius or spacing "
                 "(or lower the full-spheres threshold)."
             )
+        labels = np.where(is_high[keep], 2, 1).astype(np.uint8)
         voids = _fit_voids(ctx, base_v, void_radius)
         return Placement(
             centers=centers,
-            labels=np.ones(len(centers), dtype=np.uint8),
+            labels=labels,
             void_centers=voids,
             shift=np.zeros(3),
-            n_high=0,
+            n_high=int((labels == 2).sum()),
             n_centers=len(centers),
             packing_realized=0.0,
         )
 
-    def trial(shift, t_limit):
-        centers, _ = do_fit(shift)
-        if centers.size == 0:
-            return None
-        high = milp_high(centers, radius_mm, ideal, full_shell_only, t_limit)
-        n_high = int(high.sum())
-        return n_high, shift, centers, high
+    def trial(shift):
+        _, depth = keep_and_depth(shift)
+        return None if depth < 0.0 else (depth, shift)
 
-    best = None
-    for shift in rng.uniform(0.0, cell, size=(max(1, int(n_coarse)), 3)):
-        t = trial(shift, time_fast_s)
+    # Baseline: the fixed centroid-aligned lattice (offset 0). The search only
+    # moves away from it if a sampled offset places the High peaks deeper into
+    # the organ (or fits more of them). Seeding with offset 0 guarantees the
+    # search never returns a result worse than the plain centroid alignment.
+    best = trial(np.zeros(3))
+    for shift in rng.uniform(0.0, search_cell, size=(max(1, int(n_coarse)), 3)):
+        t = trial(shift)
         if t is not None and (best is None or t[0] > best[0]):
             best = t
-            if t[0] == len(t[2]):  # every fitted sphere is high: global optimum
-                break
-
-    for _ in range(max(0, int(n_fine))):
-        shift = best[1] + rng.normal(0.0, 0.1 * float(radius_mm), 3)
-        t = trial(shift, time_fast_s)
-        if t is not None and t[0] > best[0]:
-            best = t
-            if t[0] == len(t[2]):
-                break
 
     if best is None:
         raise PlacementInfeasible(
-            "No sphere fits inside the ROI at any searched shift. Reduce radius "
-            "or spacing (or lower the full-spheres threshold)."
+            "No High peak fits inside the ROI at any searched offset. Reduce "
+            "radius or spacing (or lower the full-spheres threshold)."
         )
 
-    # Final solve of the winning shift with a longer time limit.
-    centers, _ = do_fit(best[1])
+    for _ in range(max(0, int(n_fine))):
+        shift = np.clip(
+            best[1] + rng.normal(0.0, 0.25 * float(radius_mm), 3), 0.0, search_cell
+        )
+        t = trial(shift)
+        if t is not None and t[0] > best[0]:
+            best = t
+
+    shift = best[1]
+    keep, _ = keep_and_depth(shift)
+    centers = base_s[keep] + shift
     if centers.size == 0:
         raise PlacementInfeasible(
-            "No sphere fits inside the ROI at the best shift. Reduce radius or spacing."
+            "No sphere fits inside the ROI at the best offset. Reduce radius or spacing."
         )
-    high = milp_high(centers, radius_mm, ideal, full_shell_only, time_final_s)
-    labels = np.where(high, 2, 1).astype(np.uint8)
-    voids = _fit_voids(ctx, base_v + best[1], void_radius)
-    n_high = int(high.sum())
+    labels = np.where(is_high[keep], 2, 1).astype(np.uint8)
+    voids = _fit_voids(ctx, base_v + shift, void_radius)
+    n_high = int((labels == 2).sum())
     logger.info(
-        "Lattice %s: %d spheres fitted, %d high (shift mm %s)",
-        pattern, len(centers), n_high, np.round(best[1], 2),
+        "Lattice %s: %d spheres fitted, %d high (offset mm %s)",
+        pattern, len(centers), n_high, np.round(shift, 2),
     )
     return Placement(
         centers=centers,
         labels=labels,
         void_centers=voids,
-        shift=best[1],
+        shift=shift,
         n_high=n_high,
         n_centers=len(centers),
         packing_realized=0.0,
@@ -976,8 +1005,9 @@ def compute_placement(source_mask: sitk.Image, params: Dict) -> Placement:
     Cached (LRU) per (source mask, params) so the aux ops share the result.
     ``params``: pattern, radius_mm, spacing_mm, lateral_spacing_factor,
     x_shift_mm, y_shift_mm, full_sphere_pct, optimize_high_spheres,
-    optimize_seed, optimize_coarse, optimize_fine, optimize_time_fast_s,
-    optimize_time_final_s, full_shell_only.
+    optimize_seed, optimize_coarse, optimize_fine. (``optimize_time_*`` and
+    ``full_shell_only`` are accepted but ignored -- the High/Low assignment is
+    now the closed-form perfect-colouring, not a time-limited MILP.)
     """
     key = _placement_cache_key(source_mask, params)
     cached = _PLACEMENT_CACHE.get(key)
@@ -990,7 +1020,7 @@ def compute_placement(source_mask: sitk.Image, params: Dict) -> Placement:
     spacing_mm = float(params["spacing_mm"])
     _check_feasible(ctx, radius_mm)
 
-    spheres, voids = pattern_candidates(
+    spheres, voids, sidx = pattern_candidates(
         ctx,
         params.get("pattern", "HCP"),
         spacing_mm,
@@ -1002,6 +1032,7 @@ def compute_placement(source_mask: sitk.Image, params: Dict) -> Placement:
         ctx,
         spheres,
         voids,
+        sphere_indices=sidx,
         pattern=params.get("pattern", "HCP"),
         radius_mm=radius_mm,
         spacing_mm=spacing_mm,
@@ -1073,7 +1104,7 @@ __all__ = [
     "pattern_candidates",
     "lattice_cell_extent",
     "fit_centers",
-    "milp_high",
+    "high_color_mask",
     "optimize_placement",
     "lattice_void_radius",
     "paint_labels",

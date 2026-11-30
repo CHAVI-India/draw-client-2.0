@@ -33,7 +33,7 @@ from dicom_handler.utils.structure_generation.sfert import (
     lattice_rods,
     lattice_void_radius,
     make_context,
-    milp_high,
+    high_color_mask,
     optimize_placement,
     paint_labels,
     pattern_candidates,
@@ -117,7 +117,7 @@ class PatternCandidateTests(unittest.TestCase):
 
     def test_scp_count_and_pitch(self):
         s = 12.0
-        sp, vo = pattern_candidates(self.ctx, "SCP", s, 1.0, 0.0, 0.0)
+        sp, vo, _ = pattern_candidates(self.ctx, "SCP", s, 1.0, 0.0, 0.0)
         # Nearest-neighbour of a cubic lattice at pitch s*L is s.
         self.assertAlmostEqual(self._nn_distance(sp), s, delta=1e-6)
         # Void offset is the half-cell.
@@ -125,7 +125,7 @@ class PatternCandidateTests(unittest.TestCase):
 
     def test_ac_fcc_parity(self):
         s = 12.0
-        sp, vo = pattern_candidates(self.ctx, "AC", s, 1.0, 0.0, 0.0)
+        sp, vo, _ = pattern_candidates(self.ctx, "AC", s, 1.0, 0.0, 0.0)
         # Checkerboard of a cubic grid = FCC: nearest-neighbour = sqrt(2)·s.
         self.assertAlmostEqual(self._nn_distance(sp), s * math.sqrt(2.0), delta=1e-6)
         # Every sphere sits on an integer cubic grid point (multiple of s).
@@ -134,7 +134,7 @@ class PatternCandidateTests(unittest.TestCase):
 
     def test_hcp_density_and_pitch(self):
         s = 15.0
-        sp, vo = pattern_candidates(self.ctx, "HCP", s, 1.0, 0.0, 0.0)
+        sp, vo, _ = pattern_candidates(self.ctx, "HCP", s, 1.0, 0.0, 0.0)
         # HCP nearest-neighbour = s (touching pitch).
         self.assertAlmostEqual(self._nn_distance(sp), s, delta=1e-6)
         # Two atoms per cell; density ~ HCP close-packing of the point set.
@@ -149,7 +149,7 @@ class PatternCandidateTests(unittest.TestCase):
 
     def test_hcp_voids_are_interstices(self):
         s = 15.0
-        sp, vo = pattern_candidates(self.ctx, "HCP", s, 1.0, 0.0, 0.0)
+        sp, vo, _ = pattern_candidates(self.ctx, "HCP", s, 1.0, 0.0, 0.0)
         from scipy.spatial import cKDTree
 
         t = cKDTree(sp)
@@ -165,8 +165,8 @@ class PatternCandidateTests(unittest.TestCase):
         s = 12.0
         # Doubling L doubles the in-plane (x) pitch (z pitch stays s, so the
         # overall NN distance does NOT double -- measure the x pitch instead).
-        sp1, _ = pattern_candidates(self.ctx, "SCP", s, 1.0, 0.0, 0.0)
-        sp2, _ = pattern_candidates(self.ctx, "SCP", s, 2.0, 0.0, 0.0)
+        sp1, _, _ = pattern_candidates(self.ctx, "SCP", s, 1.0, 0.0, 0.0)
+        sp2, _, _ = pattern_candidates(self.ctx, "SCP", s, 2.0, 0.0, 0.0)
 
         def x_pitch(pts):
             xs = np.unique(np.round(pts[:, 0], 6))
@@ -180,61 +180,63 @@ class PatternCandidateTests(unittest.TestCase):
             pattern_candidates(self.ctx, "NOPE", 10.0, 1.0, 0.0, 0.0)
 
 
-class MilpHighTests(unittest.TestCase):
-    def _line(self, n, d):
-        """n spheres in a line, centres d apart (touching when d = 2r)."""
-        return np.array([[i * d, 0.0, 0.0] for i in range(n)])
+class HighColorMaskTests(unittest.TestCase):
+    """The High/Low perfect-colouring: a closed-form maximum independent set of
+    the pattern's neighbour graph (no two nearest-neighbours both High)."""
 
-    def test_no_contacts_all_high(self):
-        centers = self._line(6, d=100.0)  # far apart
-        high = milp_high(centers, radius_mm=5.0, ideal_degree=6,
-                         full_shell_only=False, time_limit_s=5.0)
-        self.assertTrue(high.all())
+    def setUp(self):
+        self.ctx = make_context(_box())
 
-    def test_independent_set_property(self):
-        # Touching line: no two selected high spheres may be within 2r*1.02.
-        centers = self._line(7, d=10.0)
-        high = milp_high(centers, radius_mm=5.0, ideal_degree=2,
-                         full_shell_only=False, time_limit_s=10.0)
-        sel = centers[high]
+    def _lattice(self, pattern, s):
+        sp, _vo, idx = pattern_candidates(self.ctx, pattern, s, 1.0, 0.0, 0.0)
+        return sp, idx
+
+    def _assert_no_adjacent_high(self, centers, high, d_nn, pattern):
+        hi = centers[high]
+        if len(hi) < 2:
+            return
         from scipy.spatial import cKDTree
+        pairs = list(cKDTree(hi).query_pairs(d_nn * 1.02))
+        self.assertEqual(len(pairs), 0, f"{pattern}: {len(pairs)} adjacent High pairs")
 
-        if len(sel) >= 2:
-            t = cKDTree(sel)
-            d = t.query(sel, k=2)[0][:, 1].min()
-            self.assertGreaterEqual(d, 2 * 5.0 * 1.02 - 1e-6)
+    def _fraction(self, pattern, s, d_nn):
+        sp, idx = self._lattice(pattern, s)
+        high = high_color_mask(pattern, idx)
+        self._assert_no_adjacent_high(sp, high, d_nn, pattern)
+        return high
 
-    def test_path_graph_parity(self):
-        # Max independent set of a path with n nodes = ceil(n/2).
-        for n in (5, 6, 7, 8):
-            centers = self._line(n, d=10.0)
-            high = milp_high(centers, radius_mm=5.0, ideal_degree=2,
-                             full_shell_only=False, time_limit_s=10.0)
-            self.assertEqual(int(high.sum()), math.ceil(n / 2.0)), f"n={n}"
+    def test_scp_formula(self):
+        # High iff (i+j+k) is even.
+        idx = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 1], [1, 1, 1]], dtype=int)
+        self.assertTrue(np.array_equal(
+            high_color_mask("SCP", idx),
+            np.array([True, False, True, False, False])))
 
-    def test_full_shell_only_excludes_edge(self):
-        # A line of 7 touching spheres: edge nodes have degree 1, interior
-        # nodes degree 2 (ideal). full_shell_only=True must never select an
-        # edge node.
-        centers = self._line(7, d=10.0)
-        high = milp_high(centers, radius_mm=5.0, ideal_degree=2,
-                         full_shell_only=True, time_limit_s=10.0)
-        self.assertFalse(high[0], "left edge node must be excluded")
-        self.assertFalse(high[6], "right edge node must be excluded")
-        self.assertTrue(high[1:5].any(), "some interior node must be high")
-        # Still an independent set: no two highs touch.
-        sel = centers[high]
-        from scipy.spatial import cKDTree
+    def test_scp_half_high(self):
+        s = 12.0
+        high = self._fraction("SCP", s, d_nn=s)
+        self.assertGreater(high.mean(), 0.40)
+        self.assertLess(high.mean(), 0.60)
 
-        if len(sel) >= 2:
-            d = cKDTree(sel).query(sel, k=2)[0][:, 1].min()
-            self.assertGreaterEqual(d, 2 * 5.0 * 1.02 - 1e-6)
+    def test_hcp_quarter_high(self):
+        s = 12.0
+        high = self._fraction("HCP", s, d_nn=s)
+        self.assertGreater(high.mean(), 0.18)
+        self.assertLess(high.mean(), 0.32)
+
+    def test_ac_quarter_high(self):
+        s = 12.0
+        high = self._fraction("AC", s, d_nn=s * math.sqrt(2.0))
+        self.assertGreater(high.mean(), 0.18)
+        self.assertLess(high.mean(), 0.32)
 
     def test_determinism(self):
-        centers = self._line(9, d=10.0)
-        a = milp_high(centers, 5.0, 2, False, 10.0)
-        b = milp_high(centers, 5.0, 2, False, 10.0)
-        self.assertTrue(np.array_equal(a, b))
+        _sp, idx = self._lattice("HCP", 12.0)
+        self.assertTrue(np.array_equal(
+            high_color_mask("HCP", idx), high_color_mask("HCP", idx)))
+
+    def test_empty_indices(self):
+        self.assertEqual(len(high_color_mask("HCP", np.zeros((0, 4), dtype=int))), 0)
 
 
 class PaintLabelTests(unittest.TestCase):
@@ -268,7 +270,7 @@ class VoidTests(unittest.TestCase):
         src = _ball(radius=40.0)
         ctx = make_context(src)
         s, r = 30.0, 7.5
-        sp, vo = pattern_candidates(ctx, "HCP", s, 1.0, 0.0, 0.0)
+        sp, vo, _ = pattern_candidates(ctx, "HCP", s, 1.0, 0.0, 0.0)
         kept, _ = fit_centers(ctx, vo, lattice_void_radius(s, r), 100.0)
         # Each kept void's EDT at its voxel >= void radius (by construction).
         vr = lattice_void_radius(s, r)
@@ -309,26 +311,27 @@ class EndToEndTests(unittest.TestCase):
     def tearDown(self):
         sfert.clear_placement_cache()
 
-    def test_non_touching_all_high_and_voids(self):
-        # Ball ROI, s = 4r (non-touching) -> all spheres high, voids present.
+    def test_non_touching_still_splits_high_low_and_voids(self):
+        # Ball ROI, s = 4r (non-touching). The High/Low split is the pattern's
+        # perfect-colouring and applies at every spacing (the "no two adjacent
+        # both High" rule is about lattice adjacency, not physical contact), so
+        # a non-touching lattice still has High AND Low spheres plus voids.
         src = _ball(radius=45.0)
         params = {
             "pattern": "HCP", "radius_mm": 7.5, "spacing_mm": 30.0,
             "lateral_spacing_factor": 1.0, "x_shift_mm": 0.0, "y_shift_mm": 0.0,
             "full_sphere_pct": 100.0, "optimize_high_spheres": True,
             "optimize_seed": 0, "optimize_coarse": 8, "optimize_fine": 4,
-            "optimize_time_fast_s": 5.0, "optimize_time_final_s": 10.0,
-            "full_shell_only": True,
         }
         all_m, high_m, low_m = sfert.sphere_masks(src, params)
         arr_all = sitk.GetArrayFromImage(all_m) > 0
         arr_hi = sitk.GetArrayFromImage(high_m) > 0
         arr_lo = sitk.GetArrayFromImage(low_m) > 0
-        # Non-touching: no low spheres; high == all.
-        self.assertTrue(np.array_equal(arr_all, arr_hi))
-        self.assertEqual(int(arr_lo.sum()), 0)
-        self.assertGreater(int(arr_all.sum()), 0)
-        # Voids exist and are disjoint from the spheres.
+        self.assertGreater(int(arr_hi.sum()), 0, "non-touching lattice has High peaks")
+        self.assertGreater(int(arr_lo.sum()), 0, "non-touching lattice has Low spheres")
+        self.assertEqual(int((arr_hi & arr_lo).sum()), 0)
+        self.assertTrue(np.array_equal(arr_all, arr_hi | arr_lo))
+        # Voids exist (s > 2r) and are disjoint from the spheres.
         voids_m, core_m = sfert.void_masks(src, params)
         arr_v = sitk.GetArrayFromImage(voids_m) > 0
         self.assertGreater(int(arr_v.sum()), 0)

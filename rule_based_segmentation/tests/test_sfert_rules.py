@@ -170,13 +170,14 @@ class AuxOutputsTests(TestCase):
         self.assertNotIn("Low", aux)
 
     def test_non_touching_gives_voids(self):
-        src = _ball_mask(radius=22.0)
+        src = _ball_mask(shape=(64, 64, 64), center=(32, 32, 32), radius=30.0)
         rule = self._sphere_rule(spacing_mm=30.0)  # s = 4r -> voids exist
         eng = _EngineHarness.build({"src": src}, src)
         primary = eng._evaluate_lattice_sphere_rule(rule)
         aux = eng._lattice_aux_outputs(rule, src, primary)
         self.assertIn("Voids", aux)
-        self.assertNotIn("Low", aux)  # non-touching -> all high, no low
+        self.assertIn("High", aux)  # perfect-colouring always yields High peaks
+        self.assertIn("Low", aux)   # ...and Low spheres, even when non-touching
         self.assertNotIn("CoreVoid", aux)  # s = 4r not > 6r
 
     def test_rods_inverse(self):
