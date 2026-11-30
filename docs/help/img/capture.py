@@ -182,8 +182,9 @@ def capture_wizard(pg, base, out):
     pg.wait_for_timeout(2000)
     if "wizard/map" in pg.url or "Step 2" in (pg.title() or "") or pg.get_by_text("Map XML Structures").count():
         shot(pg, out, "wizard-step2-map.png", full=True)
-        # proceed to review
-        btn = pg.get_by_text("Review & Save", exact=False).first
+        # proceed to review (the "Review & Save" text is also the step-3
+        # progress-bar label, so target the button by its exact name)
+        btn = pg.get_by_role("button", name="Next: Review Mappings")
         if btn.count():
             btn.click(timeout=8000)
             pg.wait_for_load_state("domcontentloaded")

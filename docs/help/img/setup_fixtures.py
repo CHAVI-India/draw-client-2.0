@@ -37,7 +37,7 @@ rs, created = RuleSet.objects.get_or_create(
     defaults={
         "ruleset_description": "Matches CT modality series for the prostate template (documentation sample).",
         "rulset_order": 1,
-        "ruleset_combination_type": "ALL",
+        "ruleset_combination_type": "AND",
         "associated_autosegmentation_template": template,
     },
 )
@@ -55,7 +55,7 @@ rule, created = Rule.objects.get_or_create(
         "rule_order": 1,
         "operator_type": "EQUALS",
         "tag_value_to_evaluate": "CT",
-        "rule_combination_type": "ALL",
+        "rule_combination_type": "AND",
     },
 )
 print("rule:", rule.id, "created" if created else "existing")
