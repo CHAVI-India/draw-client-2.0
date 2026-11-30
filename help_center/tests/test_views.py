@@ -114,3 +114,9 @@ class HelpIndexTest(HelpPageTest):
         self.assertContains(response, 'id="help-search-data"')
         self.assertContains(response, '"section":"how-to"')
         self.assertContains(response, '"title":"Rate Contour Quality"')
+
+
+class NavbarHelpLinkTest(TestCase):
+    def test_home_page_shows_help_link(self):
+        response = self.client.get("/")
+        self.assertContains(response, '<a href="/help/"')
