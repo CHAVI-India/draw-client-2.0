@@ -457,9 +457,9 @@ the "source structure is a single ROI in the pipeline" requirement.
 | `optimize_seed`            | *(new, §6.11)*                        | Int, 0 | RNG seed for the offset search (reproducibility)                                |
 | `optimize_coarse`          | *(new, §6.11)*                        | Int, 30 | random offsets over one full High/Low period (2 lattice cells)                   |
 | `optimize_fine`            | *(new, §6.11)*                        | Int, 15 | Gaussian refinement steps (σ = 0.25·radius) around the best offset               |
-| `optimize_time_fast_s`   | *(new, §6.11)*                        | Float, 1.0 | **accepted, ignored** — the colouring is closed-form, no per-trial solve          |
-| `optimize_time_final_s`  | *(new, §6.11)*                        | Float, 30.0 | **accepted, ignored** — no time-limited solve any more                            |
-| `full_shell_only`          | *(new, §6.11)*                        | Bool, **True** | **accepted, ignored** — the perfect-colouring *is* the independent-set certificate |
+| `optimize_time_fast_s`   | *(removed)*                         | —        | ~~time limit per trial~~ — **removed**: the colouring is closed-form, no per-trial solve          |
+| `optimize_time_final_s`  | *(removed)*                         | —        | ~~time limit for the final solve~~ — **removed**: no time-limited solve any more                  |
+| `full_shell_only`          | *(removed)*                         | —        | ~~full-shell filter~~ — **removed**: the perfect-colouring *is* the independent-set certificate |
 
 
 `LatticeRodsRuleConfig` (1:1, `limit_choices_to={"rule_type": "LATTICE_RODS"}`):
@@ -698,7 +698,7 @@ a confirm dialog; we log + note in the step summary).
 - `spacing > 6·radius` (voidRadius > radius) → core-void aux ROI is produced;
 otherwise only the main voids ROI.
 - Lattice Rods: `radius_mm ≤ 0` → error; `spacing ≤ 0` → error; `z_start ≥ z_end` (if explicit) → error.
-- Optimizer (§6.11): `optimize_coarse/fine` ≥ 0 (int); `optimize_time_fast_s` / `optimize_time_final_s` > 0 (float, **accepted but ignored**); `optimize_seed` ≥ 0; `full_shell_only` is a flag (**accepted but ignored** — the colouring is the certificate). When `optimize_high_spheres=False`, the remaining optimizer fields are ignored (but still range-checked if set).
+- Optimizer (§6.11): `optimize_coarse/fine` ≥ 0 (int); `optimize_seed` ≥ 0. The earlier `optimize_time_fast_s` / `optimize_time_final_s` / `full_shell_only` fields were **removed** (migration 0019) — the colouring is closed-form, so there is no solver, no time limit, and no full-shell filter. When `optimize_high_spheres=False`, `optimize_seed/coarse/fine` are ignored (but still range-checked if set).
 - Feasibility: the fit radius (≈ radius) must be ≥ worst voxel size on the source — reuse the existing `_check_sdf_margin_feasible` guard so a sub-voxel fit fails loudly instead of silently misplacing centers. (Now enforced on the EDT context, §6.11 — no eroded masks involved.)
 - Optimizer infeasibility at run time: if **no** center fits at any searched shift → `RuleEvaluationError` ("No sphere fits inside the ROI. Reduce radius or spacing.") — mirrors the reference script's `RuntimeError`.
 
@@ -796,9 +796,8 @@ blocks only 6.)
   returns an essentially arbitrary feasible set — measured 0.1–13 % High
   depending on the matrix format, versus the true 25/50 % maximum. The
   perfect-colouring is exact and needs no solver at all.
-- **`full_shell_only` / `optimize_time_*`** are accepted for backward
-  compatibility but **ignored** by the colouring (the colour class *is* the
-certificate; edge spheres are still colourable).
+- **`full_shell_only` / `optimize_time_*`** were removed (migration 0019) — the
+  colouring needs no solver and no time limit.
 
 #### 6.11.3 Rasterize once (`paint`)
 Precompute the ball stencil **once** in *physical* space (the reference's
@@ -833,12 +832,9 @@ parametric grid.
 | `optimize_seed`        | Int, null (→ 0)    | RNG seed for the offset search (reproducibility)                |
 | `optimize_coarse`      | Int, 30            | random offsets over one full High/Low period (2 lattice cells) (coarse stage)        |
 | `optimize_fine`        | Int, 15            | Gaussian refinement steps (σ = 0.25·r) around the best offset    |
-| `optimize_time_fast_s` | Float, 1.0         | **accepted, ignored** — the colouring is closed-form, no per-trial solve |
-| `optimize_time_final_s`| Float, 30.0        | **accepted, ignored** — no time-limited solve any more         |
-| `full_shell_only`      | Bool, True         | **accepted, ignored** — the colour class *is* the independent-set certificate (see §6.11.2)  |
 Each search trial is O(n) (no solver), so worst-case wall time ≈
 `coarse + fine` O(n) evaluations ≈ a fraction of a second for a typical PTV —
-far inside the 600 s per-step soft limit (§8.3 risk). All seven are exposed in
+far inside the 600 s per-step soft limit (§8.3 risk). All four are exposed in
 the UI as an "Optimizer" fieldset (collapsible, defaults shown).
 Outputs when optimizer ON: `{name}`, `{name}_High`, `{name}_Low` (+ voids).
 When OFF: `{name}` only (+ voids) — no High/Low distinction.
@@ -964,8 +960,7 @@ ROIs are registered UNAPPROVED (approval policy, §6.4).
   Sphere"** and **"Lattice Rods"**.
 - `_defaultConfig`: §6.2 defaults — `pattern: "HCP"` (**HCP is the default
   packing algorithm**), `create_voids: true` (voids ON by default),
-  `optimize_high_spheres: true` (the deprecated `full_shell_only` /
-`optimize_time_*` are hidden ignored defaults).
+  `optimize_high_spheres: true`.
 - `_renderRuleEditorContent`: add `_renderLatticeSphereEditor` /
 `_renderLatticeRodsEditor` (select + number inputs; the `name` field works
 exactly like other ops, with a live hint showing the derived aux names
@@ -1046,7 +1041,6 @@ a sphere centered exactly on the ROI edge must *not* fit at pct=100.
   High fraction equals the pattern's maximum (SCP 50 %, HCP/FCC 25 %, within a
   boundary band). The rule holds at **every** spacing (adjacency = lattice NN,
   not physical contact). Determinism: same seed → identical offset + labels.
-  `full_shell_only` / `optimize_time_*` are accepted but ignored (no-op).
 - **Offset search**: an asymmetric organ (slab cut out) must not return a
   result *worse* than centroid alignment (the search is seeded with offset 0).
 - **Optimizer OFF**: `optimize_high_spheres=False` → no `_High`/`_Low` aux;
