@@ -98,3 +98,19 @@ class HelpImgTest(HelpPageTest):
         (self.tmp / "img-evil" / "x.png").write_bytes(b"secret")
         with self.assertRaises(Http404):
             help_img(self.client, "../img-evil/x.png")
+
+
+@override_settings(HELP_DOCS_ROOT=tempfile.gettempdir() + "/hc-test")
+class HelpIndexTest(HelpPageTest):
+    def test_index_lists_doc_title_and_section_heading(self):
+        response = self.client.get("/help/")
+        self.assertContains(response, "Rate Contour Quality")
+        self.assertContains(response, "How-to Guides")
+        self.assertContains(response, 'id="help-search-input"')
+        self.assertContains(response, 'id="help-search-results"')
+
+    def test_index_includes_search_json_items(self):
+        response = self.client.get("/help/")
+        self.assertContains(response, 'id="help-search-data"')
+        self.assertContains(response, '"section":"how-to"')
+        self.assertContains(response, '"title":"Rate Contour Quality"')

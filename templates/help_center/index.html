@@ -1,8 +1,69 @@
-{% extends 'base.html' %}
+{% extends 'help_center/base_help.html' %}
 
-{% block title %}DRAW Help{% endblock %}
+{% block help_content %}
+<div class="help-prose max-w-3xl">
+    <h1>DRAW Help Center</h1>
+    <p class="help-meta">{{ doc_count }} documents · organized by the
+        <a href="https://diataxis.fr" target="_blank" rel="noopener">Diátaxis</a>
+        framework: Tutorials (learn), How-to (do), Reference (look up),
+        Explanation (understand).</p>
 
-{% block content %}
-<h1 class="text-2xl font-bold text-gray-900">Help Center</h1>
-<p class="text-gray-600 mt-2">Loading… (content wired up in a later task)</p>
+    <div class="relative mb-6">
+        <input type="search" id="help-search-input" placeholder="Search help topics…"
+               class="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm
+                      focus:outline-none focus:ring-2 focus:ring-amber-400"
+               autocomplete="off">
+    </div>
+    <div id="help-search-results" class="space-y-2"></div>
+
+    {% for item in toc_items %}
+    <h2>{{ item.title }}</h2>
+    <ul class="help-index-list">
+        {% for doc in item.docs %}
+        <li>
+            <a href="{% url 'help_center:help_page' doc.section doc.slug %}">{{ doc.title }}</a>
+            <span class="text-gray-500"> — {{ doc.summary }}</span>
+        </li>
+        {% empty %}
+        <li class="text-gray-400">No documents yet.</li>
+        {% endfor %}
+    </ul>
+    {% endfor %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script id="help-search-data" type="application/json">{{ search_json|safe }}</script>
+<script>
+(function () {
+    const data = JSON.parse(document.getElementById("help-search-data").textContent);
+    const input = document.getElementById("help-search-input");
+    const results = document.getElementById("help-search-results");
+
+    function esc(s) {
+        return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+
+    function applyFilter() {
+        const q = input.value.trim().toLowerCase();
+        if (!q) {
+            results.innerHTML = "";
+            return;
+        }
+        const hits = data.filter(d =>
+            d.title.toLowerCase().includes(q) || d.summary.toLowerCase().includes(q)
+        );
+        results.innerHTML = hits.length
+            ? hits.map(d =>
+                `<a class="block border border-gray-200 rounded-lg px-3 py-2 hover:bg-amber-50"
+                   href="/help/${d.section}/${d.slug}/">
+                   <strong class="text-sm text-gray-900">${esc(d.title)}</strong>
+                   <span class="block text-xs text-gray-500">${esc(d.summary)}</span>
+                 </a>`).join("")
+            : `<p class="text-sm text-gray-500">No help topics match “${esc(input.value)}”.</p>`;
+    }
+
+    input.addEventListener("input", applyFilter);
+})();
+</script>
 {% endblock %}

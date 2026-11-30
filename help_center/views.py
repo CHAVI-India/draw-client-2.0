@@ -1,4 +1,5 @@
 """Views for the in-app Help Center (Diataxis-organized Markdown docs)."""
+import json
 from datetime import date
 from pathlib import Path
 
@@ -38,8 +39,23 @@ def _toc_items(index, active_section=None):
 
 
 def help_index(request):
-    """Placeholder landing page; real implementation in Task 4."""
-    return render(request, "help_center/index.html")
+    index = _index()
+    search_items = [
+        {"section": d.section, "slug": d.slug, "title": d.title, "summary": d.summary}
+        for d in index.docs
+    ]
+    return render(
+        request,
+        "help_center/index.html",
+        {
+            "page_title": "Help",
+            "toc_items": _toc_items(index),
+            "search_json": json.dumps(search_items, separators=(",", ":")).replace(
+                "</", "<\\/"
+            ),
+            "doc_count": len(index.docs),
+        },
+    )
 
 
 def help_page(request, section, slug):
