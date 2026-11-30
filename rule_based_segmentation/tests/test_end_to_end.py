@@ -254,7 +254,8 @@ class EndToEndSegmentationTests(TestCase):
             rt_struct_path=self.rtstruct_path,
         )
         cropped_mask = rtstruct.get_roi_mask_by_name("BoxCropped")
-        expected = np.logical_and(self.mask_array, boundary)
+        # Crop-to-boundary = source minus the boundary (no margin set).
+        expected = np.logical_and(self.mask_array, ~boundary)
         self.assertEqual(np.sum(cropped_mask), np.sum(expected))
 
     def test_intensity_pipeline(self):

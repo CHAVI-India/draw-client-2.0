@@ -227,9 +227,14 @@ def _h_crop_to_boundary(roles, params, image=None):
     boundaries = _multiple(roles, "boundaries", "crop_to_boundary")
     if not boundaries:
         raise OperationExecutionError("crop_to_boundary requires at least one boundary")
-    result = source
+    # Expand/contract the source by the six per-direction margins first
+    # (no-op when all margins are 0 / unset).
+    expanded = _expand(source, params, "margin")
+    # Then crop out (subtract) every boundary structure from it:
+    # result = expanded(source) − (B ∪ C ∪ …).
+    result = expanded
     for boundary in boundaries:
-        result = operations.boolean_intersection(result, boundary)
+        result = operations.boolean_subtraction(result, boundary)
     return result
 
 

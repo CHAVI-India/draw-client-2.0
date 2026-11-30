@@ -102,7 +102,7 @@ class EndToEndTemplateGenerationTests(TestCase):
              "tempId": "r2"},
             {"rule_type": "CROP", "name": "__PTV_final_step_1",
              "output_action": "INTERMEDIATE",
-             "config": {"source": "__PTV_final_step_0", "boundaries": ["Body"]},
+             "config": {"source": "__PTV_final_step_0", "boundaries": ["OAR"]},
              "tempId": "r3"},
             {"rule_type": "CLEANUP", "name": "PTV_final",
              "output_action": "CREATE_NEW", "output_roi_type": "PTV",

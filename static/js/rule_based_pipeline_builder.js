@@ -205,7 +205,16 @@
             margin_f_mm: 0.0,
           };
         case "CROP":
-          return { source: "", boundaries: [""] };
+          return {
+            source: "",
+            margin_l_mm: 0.0,
+            margin_r_mm: 0.0,
+            margin_a_mm: 0.0,
+            margin_p_mm: 0.0,
+            margin_h_mm: 0.0,
+            margin_f_mm: 0.0,
+            boundaries: [""],
+          };
         case "CLEANUP":
           return { operation: "SMOOTH_STRUCTURE", source: "", smoothing_mm: 2.0, iterations: 1 };
         case "RING":
@@ -523,8 +532,11 @@
             .join(", ");
           return `Margin on ${cfg.source}: ${parts}`;
         }
-        case "CROP":
-          return `Crop ${cfg.source} to ${cfg.boundaries.join(", ")}`;
+        case "CROP": {
+          const d = this._summarizeDirectionalValues(cfg, "margin");
+          const margins = d ? ` (margins: ${d})` : "";
+          return `Crop ${cfg.source} from ${cfg.boundaries.join(", ")}${margins}`;
+        }
         case "CLEANUP":
           return `${CLEANUP_OPERATIONS[cfg.operation].label} on ${cfg.source}`;
         case "RING":
@@ -1355,12 +1367,23 @@
     }
 
     _renderCropEditor(config) {
+      const dirs = [
+        ["l", "Left"], ["r", "Right"], ["a", "Anterior"],
+        ["p", "Posterior"], ["h", "Superior (Head)"], ["f", "Inferior (Feet)"],
+      ];
+      const inputs = dirs.map(
+        ([k, label]) => `
+          <div>
+            <label class="block text-sm font-medium text-gray-700">${label} (mm)</label>
+            <input type="number" step="any" id="rbs-crop-margin-${k}" value="${config[`margin_${k}_mm`] ?? 0}" class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
+          </div>`
+      ).join("");
       const boundariesHtml = config.boundaries
         .map(
           (b, idx) => `
           <div class="flex items-center space-x-2 rbs-crop-boundary">
             ${this._renderStructureSelect("rbs-crop-boundary-" + idx, b, true, "rbs-crop-boundary-select")}
-            <button type="button" class="rbs-remove-boundary text-red-600 hover:text-red-800" title="Remove boundary">×</button>
+            <button type="button" class="rbs-remove-boundary text-red-600 hover:text-red-800" title="Remove crop-out structure">×</button>
           </div>
         `
         )
@@ -1373,15 +1396,23 @@
             ${this._renderStructureSelect("rbs-crop-source", config.source)}
           </div>
           <div class="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 leading-relaxed">
-            This keeps <b>only the overlapping region</b> (intersection) of the
-            source and the boundary — the part of the source that lies <b>outside</b>
-            the boundary is removed. If you need the <i>non-overlapping</i> part of
-            the source (source minus boundary), use a Subtract rule instead.
+            The source is first <b>expanded (or contracted)</b> by the
+            per-direction margins below, then each <b>crop-out</b> structure is
+            <b>subtracted</b> from it — result&nbsp;=&nbsp;expanded
+            source&nbsp;−&nbsp;(crop-out structures). A <b>positive</b> margin
+            expands the source toward that side; a <b>negative</b> margin
+            contracts it; 0 leaves that side unchanged. If you need to keep
+            only the part of a structure <i>inside</i> a boundary
+            (intersection), use a Boolean AND (Intersection) rule instead.
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700">Boundaries</label>
+            <label class="block text-sm font-medium text-gray-700">Margins (expand / contract the source)</label>
+            <div class="grid grid-cols-2 gap-3 mt-1">${inputs}</div>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Crop-out Structures (subtracted from the expanded source)</label>
             <div id="rbs-crop-boundaries" class="space-y-2 mt-1">${boundariesHtml}</div>
-            <button type="button" id="rbs-add-boundary" class="mt-2 text-sm text-primary-600 hover:text-primary-800">+ Add boundary</button>
+            <button type="button" id="rbs-add-boundary" class="mt-2 text-sm text-primary-600 hover:text-primary-800">+ Add crop-out structure</button>
           </div>
         </div>
       `;
@@ -1560,6 +1591,10 @@
           break;
         case "CROP":
           cfg.source = this.container.querySelector("#rbs-crop-source").value;
+          for (const k of ["l", "r", "a", "p", "h", "f"]) {
+            cfg[`margin_${k}_mm`] =
+              parseFloat(this.container.querySelector(`#rbs-crop-margin-${k}`).value) || 0;
+          }
           cfg.boundaries = [];
           this.container.querySelectorAll(".rbs-crop-boundary-select").forEach((select) => {
             if (select.value) cfg.boundaries.push(select.value);

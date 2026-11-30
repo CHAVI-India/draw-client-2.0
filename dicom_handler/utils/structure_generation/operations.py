@@ -493,10 +493,16 @@ def crop_to_boundary(
     boundary_mask: sitk.Image
 ) -> sitk.Image:
     """
-    Crop mask_to_crop to stay within boundary_mask.
-    
-    This is semantically equivalent to intersection, but named to clarify
-    the intent of constraining one structure to another's boundaries.
+    Low-level primitive: keep only the part of ``mask_to_crop`` that lies
+    inside ``boundary_mask`` (a plain intersection).
+
+    Note: the user-facing "Crop to Boundary" operation
+    (``crop_to_boundary`` in the catalog / :mod:`.execution`) has different
+    semantics -- it expands/contracts the source by a per-direction margin
+    and then SUBTRACTS the boundary structures from it (see
+    ``_h_crop_to_boundary``). This primitive is the plain intersection
+    building block (used by :func:`expand_and_crop` and by the legacy
+    ``OperationPipeline``).
     
     Args:
         mask_to_crop: SimpleITK binary mask to be cropped

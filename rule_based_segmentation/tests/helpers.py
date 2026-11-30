@@ -402,6 +402,12 @@ def _create_crop_config(rule, config):
     crop = CropRuleConfig.objects.create(
         pipeline_rule=rule,
         source=config.get("source", ""),
+        margin_l_mm=config.get("margin_l_mm"),
+        margin_r_mm=config.get("margin_r_mm"),
+        margin_a_mm=config.get("margin_a_mm"),
+        margin_p_mm=config.get("margin_p_mm"),
+        margin_h_mm=config.get("margin_h_mm"),
+        margin_f_mm=config.get("margin_f_mm"),
     )
     for idx, boundary in enumerate(config.get("boundaries", []), start=1):
         CropBoundary.objects.create(

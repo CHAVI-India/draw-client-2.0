@@ -204,10 +204,17 @@ def build_pipeline_spec():
              "output_color": "#1E90FF",
              "config": _op("UNION", _roi("SPLG1"), _roi("SPLG2"), _roi("SPLG3"),
                            _roi("SPLG4"), _roi("SPLG5"), _roi("SPLG6"))},
-            # 23. Elective PTV clipped to inside the body (crop to one boundary).
-            {"rule_type": "CROP", "name": "PTV_Elec_Body", "output_roi_type": "PTV",
+            # 23. Elective PTV clipped to inside the body. Body-clipping is an
+            #     INTERSECTION; the CROP rule type now means expand-then-crop-out.
+            {"rule_type": "BOOLEAN", "name": "PTV_Elec_Body", "output_roi_type": "PTV",
              "output_color": "#FF5C5C",
-             "config": {"source": "PTV_Elective", "boundaries": ["BODY"]}},
+             "config": _op("INTERSECTION", _roi("PTV_Elective"), _roi("BODY"))},
+            # 23b. The CROP rule type (expand-then-crop-out): PTV grown 10 mm
+            #      superior/inferior, with both lungs cropped out of the result.
+            {"rule_type": "CROP", "name": "PTV_10mm_NoLung", "output_roi_type": "PTV",
+             "output_color": "#FFAAAA",
+             "config": {"source": "PTV", "boundaries": ["Lung_Total"],
+                        "margin_h_mm": 10.0, "margin_f_mm": 10.0}},
 
             # --- HU-derived (intensity) structures ---------------------------
             # 24. Soft-tissue sub-region within the tumour (structure seed).
@@ -272,7 +279,8 @@ CREATED_ROIS = [
     "Internal", "PTV5mm", "PTV20", "Body_2cm", "PTV50", "Body_5cm",
     "Lung_Total", "LungPTV", "LungInPTV", "PRV_LAD", "PRV_BrachialR",
     "PTV_sparedBP", "OAR_Cluster", "PTV_InBody", "Opt_Avoid", "Nodal_Nodes",
-    "PTV_Elec_Body", "BTV_Tissue", "Bone_HU", "Internal_Clean",
+    "PTV_Elec_Body", "PTV_10mm_NoLung", "BTV_Tissue", "Bone_HU",
+    "Internal_Clean",
     "Body_2cm_SM", "Body_5cm_GS", "Lung_Fill", "PTV_Largest",
     "PRV_RT BRACHIAL_1",
 ]
@@ -419,7 +427,7 @@ class PhysicsMegaPipelineTests(TestCase):
 
     def test_builder_accepted_all_rules(self):
         """The real builder stored every rule and its sub-config."""
-        self.assertEqual(self.pipeline.rules.count(), 32)
+        self.assertEqual(self.pipeline.rules.count(), 33)
         by_type = {}
         for rule in self.pipeline.rules.all():
             by_type.setdefault(rule.rule_type, 0)
@@ -451,10 +459,10 @@ class PhysicsMegaPipelineTests(TestCase):
         summary = job.result_summary
         self.assertEqual(summary["failed_rules"], [])
         self.assertEqual(summary["replaced_rois"], ["UD4"])
-        # 31 CREATE_NEW outputs (the CREATE_NEW named "PRV_RT BRACHIAL" collided
+        # 32 CREATE_NEW outputs (the CREATE_NEW named "PRV_RT BRACHIAL" collided
         # with the imported structure of the same name and the engine saved it
         # as "PRV_RT BRACHIAL_1").
-        self.assertEqual(len(summary["created_rois"]), 31)
+        self.assertEqual(len(summary["created_rois"]), 32)
         self.assertIn("PRV_RT BRACHIAL_1", summary["created_rois"])
         self.assertEqual(set(summary["created_rois"]), set(CREATED_ROIS))
 
@@ -475,8 +483,8 @@ class PhysicsMegaPipelineTests(TestCase):
             self.assertIn(roi, out_names, f"derived ROI {roi} missing from output")
         for roi in original_roi_names:
             self.assertIn(roi, out_names)
-        # 32 original + 31 new = 63 structures.
-        self.assertEqual(len(out_names), len(original_roi_names) + 31)
+        # 32 original + 32 new = 64 structures.
+        self.assertEqual(len(out_names), len(original_roi_names) + 32)
 
         # Every created ROI carries real contour data (not an empty stub).
         contour_numbers = {
@@ -600,6 +608,19 @@ class PhysicsMegaPipelineTests(TestCase):
         # Elective PTV cropped to the body stays inside both operands.
         self.assertTrue(subset("PTV_Elec_Body", "PTV_Elective"))
         self.assertTrue(subset("PTV_Elec_Body", "BODY"))
+        # CROP (expand-then-crop-out): the 10 mm S/I-grown PTV with the lungs
+        # cropped out keeps zero lung voxels and contains the lung-free PTV.
+        self.assertEqual(
+            int(np.logical_and(arr("PTV_10mm_NoLung"), arr("Lung_Total")).sum()), 0,
+        )
+        ptv_no_lung = np.logical_and(arr("PTV"), ~arr("Lung_Total"))
+        self.assertTrue(
+            np.array_equal(
+                np.logical_and(ptv_no_lung, arr("PTV_10mm_NoLung")), ptv_no_lung,
+            ),
+            "PTV_10mm_NoLung must contain the lung-free part of the PTV",
+        )
+        self.assertGreater(vox("PTV_10mm_NoLung"), 0)
 
         # --- HU-derived (intensity) structures ------------------------------
         self.assertGreater(vox("BTV_Tissue"), 0)

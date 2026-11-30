@@ -383,18 +383,23 @@ OPERATIONS: Dict[str, OperationSpec] = {
         id="crop_to_boundary",
         name="Crop to Boundary",
         description=(
-            "Keep only the part of the source that OVERLAPS the boundary "
-            "(intersection). Any part of the source outside the boundary is "
-            "removed. The result is the overlapping region of source and "
-            "boundary — not the non-overlapping part of the source."
+            "Expand (or contract) the source by a per-direction margin "
+            "(L/R, A/P, superior/inferior), then crop the expanded structure "
+            "OUT of every boundary structure. The result is the expanded "
+            "source with all boundary structures removed: "
+            "expanded(source) − (boundary ∪ …). Set the same value in every "
+            "direction for a uniform margin, 0 to leave a side unchanged, or a "
+            "negative value to contract that side. With all margins at 0 this "
+            "is just 'source minus the boundaries'."
         ),
         category="boundary",
         icon="⊏",
         color="indigo",
         structure_roles=[
             StructureRole("source", "Structure to crop"),
-            StructureRole("boundaries", "Boundary structure(s)", kind="multiple"),
+            StructureRole("boundaries", "Crop-out structure(s)", kind="multiple"),
         ],
+        parameters=_directional_params("margin"),
         legacy_ids=["crop_to_boundary"],
     ),
     # ---- Composite (feature-rich) ---------------------------------------

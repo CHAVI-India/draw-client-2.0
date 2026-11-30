@@ -447,10 +447,7 @@ class SegmentationEngine:
         rules that have no directional values set, so they keep working.
         """
         keys = ("l", "r", "a", "p", "h", "f")
-        directional = {
-            f"{prefix}_{k}_mm": (getattr(config, f"{prefix}_{k}_mm") or 0.0)
-            for k in keys
-        }
+        directional = self._six_directional_params(config, prefix)
         if any(directional.values()):
             return directional
         return {
@@ -460,6 +457,20 @@ class SegmentationEngine:
             f"{prefix}_y_mm": getattr(config, f"{prefix}_y_mm") or 0.0,
             f"{prefix}_z_mm": getattr(config, f"{prefix}_z_mm") or 0.0,
             "kernel_type": config.kernel_type or "ball",
+        }
+
+    @staticmethod
+    def _six_directional_params(config, prefix: str) -> Dict[str, float]:
+        """The six patient-anatomical directional params
+        (``{prefix}_l_mm`` ... ``{prefix}_f_mm``), 0.0 when unset.
+
+        Used for rules that have ONLY the six directional fields (no legacy
+        uniform/anisotropic fallback), e.g. Crop-to-Boundary.
+        """
+        keys = ("l", "r", "a", "p", "h", "f")
+        return {
+            f"{prefix}_{k}_mm": (getattr(config, f"{prefix}_{k}_mm") or 0.0)
+            for k in keys
         }
 
     def _evaluate_margin_rule(self, rule: PipelineRule) -> sitk.Image:
@@ -644,14 +655,21 @@ class SegmentationEngine:
         return out
 
     def _evaluate_crop_rule(self, rule: PipelineRule) -> sitk.Image:
+        """Crop to Boundary: expand(source, margins) − (boundary ∪ …).
+
+        The source is first expanded (or contracted) by the six per-direction
+        margins, then every boundary structure is cropped out (subtracted).
+        With all margins at 0 this is plain ``source − (boundaries)``.
+        """
         config = rule.crop_config
         source_mask = self.available_masks[config.source]
         self._ensure_mask_not_empty(source_mask, config.source)
         boundaries = [self.available_masks[b.boundary_roi] for b in config.boundaries.all()]
         for b in boundaries:
             self._ensure_mask_not_empty(b, "(crop boundary)")
+        params = self._six_directional_params(config, "margin")
         roles = {"source": source_mask, "boundaries": boundaries}
-        return execute_operation("crop_to_boundary", roles, {})
+        return execute_operation("crop_to_boundary", roles, params)
 
     def _evaluate_cleanup_rule(self, rule: PipelineRule) -> sitk.Image:
         config = rule.cleanup_config

@@ -65,6 +65,11 @@ class Task2PipelineFkTests(TestCase):
         shutil.rmtree(self.parent_dir, ignore_errors=True)
 
     def _build_margin_crop_pipeline(self):
+        # Margin (grow CTV by 5 mm) -> Crop (crop the original CTV back out of
+        # the grown structure): PTV_final is the 5 mm margin shell. The CROP
+        # rule type means expand-then-crop-out, so the crop-out structure here
+        # is the CTV itself (cropping against the Body would be empty, since
+        # the grown CTV lies fully inside it).
         pipeline = SegmentationPipeline.objects.create(
             name="PTV_final generation", is_public=False, is_active=False,
         )
@@ -81,7 +86,7 @@ class Task2PipelineFkTests(TestCase):
             output_roi_type="PTV",
         )
         cc = CropRuleConfig.objects.create(pipeline_rule=c, source="__ptv_final_step_0")
-        CropBoundary.objects.create(crop_rule=cc, boundary_roi="Body", order=1)
+        CropBoundary.objects.create(crop_rule=cc, boundary_roi="CTV", order=1)
         return pipeline
 
     def _run(self, ds):

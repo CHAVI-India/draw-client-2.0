@@ -286,9 +286,35 @@ class OperationExecutionTests(TestCase):
         self.assertLess(_vox(shrunken), _vox(self.A))
 
     # ---- Boundary / composite -------------------------------------------
-    def test_crop_to_boundary(self):
+    def test_crop_to_boundary_crops_boundaries_out(self):
+        # New semantics: expanded(source) − boundaries. With no margins this is
+        # plain A − B: 216 − 8 (overlap) = 208 (NOT the 8-voxel intersection).
         result = execute_operation("crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, {})
-        self.assertEqual(_vox(result), 8)  # == A ∩ B
+        self.assertEqual(_vox(result), 208)
+
+    def test_crop_to_boundary_crops_out_union_of_boundaries(self):
+        # A − (B ∪ C); C is disjoint from A so the count equals A − B.
+        result = execute_operation(
+            "crop_to_boundary", {"source": self.A, "boundaries": [self.B, self.C]}, {}
+        )
+        self.assertEqual(_vox(result), 208)
+
+    def test_crop_to_boundary_expands_source_before_cropping(self):
+        # Contract: crop(A, B, margins) == margin(A, margins) − B. The margin
+        # op itself (true-3D SDF growth) is covered by SdfMarginTests.
+        params = {f"margin_{k}_mm": 2.0 for k in "lraphf"}
+        grown = execute_operation("margin", {"source": self.A}, params)
+        expected = sitk.And(grown, sitk.Not(self.B))
+        result = execute_operation(
+            "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
+        )
+        self.assertTrue(
+            np.array_equal(sitk.GetArrayFromImage(result),
+                           sitk.GetArrayFromImage(expected))
+        )
+        # The expansion must have grown the crop-out result beyond A − B.
+        self.assertGreater(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
+        self.assertEqual(_vox(sitk.And(result, self.B)), 0)
 
     def test_ring_shell(self):
         result = execute_operation(

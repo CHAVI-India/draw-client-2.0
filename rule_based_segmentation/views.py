@@ -994,6 +994,12 @@ def _duplicate_rule(pipeline, rule):
         new_config = CropRuleConfig.objects.create(
             pipeline_rule=rule,
             source=old_config.source,
+            margin_l_mm=old_config.margin_l_mm,
+            margin_r_mm=old_config.margin_r_mm,
+            margin_a_mm=old_config.margin_a_mm,
+            margin_p_mm=old_config.margin_p_mm,
+            margin_h_mm=old_config.margin_h_mm,
+            margin_f_mm=old_config.margin_f_mm,
         )
         for boundary in old_config.boundaries.all():
             CropBoundary.objects.create(

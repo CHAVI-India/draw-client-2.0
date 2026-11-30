@@ -327,6 +327,12 @@ def _save_crop_config(rule, config):
     crop_config = CropRuleConfig.objects.create(
         pipeline_rule=rule,
         source=config.get("source", ""),
+        margin_l_mm=config.get("margin_l_mm"),
+        margin_r_mm=config.get("margin_r_mm"),
+        margin_a_mm=config.get("margin_a_mm"),
+        margin_p_mm=config.get("margin_p_mm"),
+        margin_h_mm=config.get("margin_h_mm"),
+        margin_f_mm=config.get("margin_f_mm"),
     )
     for idx, boundary in enumerate(config.get("boundaries", []), start=1):
         CropBoundary.objects.create(
@@ -580,6 +586,12 @@ def rule_to_json(rule):
         data["config"] = {
             "source": cfg.source,
             "boundaries": [b.boundary_roi for b in cfg.boundaries.all()],
+            "margin_l_mm": cfg.margin_l_mm,
+            "margin_r_mm": cfg.margin_r_mm,
+            "margin_a_mm": cfg.margin_a_mm,
+            "margin_p_mm": cfg.margin_p_mm,
+            "margin_h_mm": cfg.margin_h_mm,
+            "margin_f_mm": cfg.margin_f_mm,
         }
     elif rule.rule_type == "CLEANUP":
         cfg = rule.cleanup_config

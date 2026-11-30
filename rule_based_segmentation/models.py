@@ -342,7 +342,14 @@ class MarginRuleConfig(models.Model):
 
 
 class CropRuleConfig(models.Model):
-    """Configuration for a crop-to-boundary rule."""
+    """Configuration for a crop-to-boundary rule.
+
+    Semantics: expand (or contract) ``source`` by the six per-direction
+    margins (mm; negative contracts, 0 leaves a side unchanged), then crop the
+    expanded structure OUT of every ``CropBoundary`` ROI. Result is
+    ``expanded(source) − (boundary ∪ …)``. With all margins at 0 this is just
+    ``source minus the boundaries``.
+    """
 
     pipeline_rule = models.OneToOneField(
         PipelineRule,
@@ -351,6 +358,15 @@ class CropRuleConfig(models.Model):
         limit_choices_to={"rule_type": "CROP"},
     )
     source = models.CharField(max_length=256)
+    # Six patient-anatomical directional margins (mm) in the DICOM coordinate
+    # system: L/R, A/P, H(=superior)/F(=inferior). A negative value contracts
+    # that side. Applied to the source before the boundaries are cropped out.
+    margin_l_mm = models.FloatField(null=True, blank=True)
+    margin_r_mm = models.FloatField(null=True, blank=True)
+    margin_a_mm = models.FloatField(null=True, blank=True)
+    margin_p_mm = models.FloatField(null=True, blank=True)
+    margin_h_mm = models.FloatField(null=True, blank=True)
+    margin_f_mm = models.FloatField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

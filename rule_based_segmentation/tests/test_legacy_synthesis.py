@@ -34,15 +34,20 @@ class LegacySynthesisTests(TestCase):
             self.assertEqual(rules[0].margin_config.source, "CTV")
             self.assertEqual(rules[0].margin_config.margin_mm, 5.0)
 
-            self.assertEqual(rules[1].rule_type, "CROP")
+            # Legacy crop_to_boundary was an intersection; the RBS CROP rule
+            # type now means expand-then-subtract, so synthesis emits a
+            # BOOLEAN INTERSECTION (running result as operand 0) instead.
+            self.assertEqual(rules[1].rule_type, "BOOLEAN")
             self.assertEqual(rules[1].output_action, "CREATE_NEW")
             self.assertEqual(rules[1].name, "PTV_final")
-            # crop source is the intermediate, not the original CTV
-            self.assertEqual(rules[1].crop_config.source, rules[0].name)
-            self.assertEqual(
-                list(rules[1].crop_config.boundaries.values_list("boundary_roi", flat=True)),
-                ["Body"],
+            root = rules[1].boolean_nodes.filter(parent=None).get()
+            self.assertEqual(root.node_type, "OPERATION")
+            self.assertEqual(root.operation_type, "INTERSECTION")
+            operands = list(
+                root.children.values_list("roi_name", flat=True).order_by("order")
             )
+            # first operand is the intermediate, then the boundary
+            self.assertEqual(operands, [rules[0].name, "Body"])
             # final rule carries the structure's color + type
             self.assertEqual(rules[1].output_color, "255\\0\\0")
             self.assertEqual(rules[1].output_roi_type, "PTV")

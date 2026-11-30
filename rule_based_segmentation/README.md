@@ -92,7 +92,7 @@ Legacy `roi_generation_logic` op `type` → RBS `rule_type` / config:
 |---|---|---|
 | `margin`, `expand` | `MARGIN` | explicit `structures[0]` |
 | `contract` | `MARGIN` (sign-flipped) | explicit `structures[0]` |
-| `crop_to_boundary` | `CROP` | running result (previous rule) |
+| `crop_to_boundary` | `BOOLEAN` (AND) | running result (previous rule) as operand 0 + boundaries |
 | `ring` | `RING` | explicit `structures[0]` |
 | `overlap` | `OVERLAP` | explicit `structures[0]` + others |
 | `expand_subtract` | `EXPAND_SUBTRACT` | `structures[0]`, `structures[1]` |
@@ -114,6 +114,15 @@ operation_catalog.py`.
 
 A running-result op (`crop_to_boundary`, any cleanup) cannot be the first op in a
 chain — synthesis raises `LegacySynthesisError` if it has no predecessor.
+
+> **Note on `crop_to_boundary`:** the legacy op kept only the *overlap* of the
+> running result with each boundary (an intersection). The current RBS `CROP`
+> rule type has different semantics — it expands/contracts the source by a
+> per-direction margin and then **subtracts** the boundary structures
+> (result = `expanded(source) − (boundaries)`). So legacy `crop_to_boundary`
+> chains are synthesized as a `BOOLEAN` INTERSECTION (not a `CROP` rule) to
+> preserve their original behaviour. Author new expand-and-crop-out workflows
+> with the `CROP` rule type directly.
 
 ## Lattice (SFRT) rule types
 

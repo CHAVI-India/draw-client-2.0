@@ -27,7 +27,11 @@ Role semantics mirror ``ProductionPipelineExecutor._build_roles`` exactly:
 ``margin``/boolean/``overlap``/``expand_subtract``/``avoid_margin``/``ring``
 reference the *named* structures, while ``crop_to_boundary`` and every
 refinement (cleanup) operation consume the *running result* (the previous
-rule's output) as their source.
+rule's output) as their source. The legacy ``crop_to_boundary`` was an
+INTERSECTION (keep the overlap of the running result with each boundary);
+the RBS ``CROP`` rule type now means expand-then-subtract, so synthesis emits
+a ``BOOLEAN`` INTERSECTION (running result as operand 0) instead, to keep
+legacy pipelines faithful.
 
 The rules are saved into a (caller-supplied or newly-created)
 ``SegmentationPipeline`` because the RBS engine resolves each rule's config
@@ -258,10 +262,14 @@ def _rule_type_for(canonical: str) -> str:
         return "MARGIN"
     if canonical in _BOOLEAN_OPS:
         return "BOOLEAN"
-    if canonical == "crop_to_boundary":
-        return "CROP"
     if canonical == "ring":
         return "RING"
+    if canonical == "crop_to_boundary":
+        # Legacy crop_to_boundary was an INTERSECTION (keep the overlap of the
+        # running result with each boundary). The RBS CROP rule type now means
+        # expand-then-subtract, so emit a BOOLEAN INTERSECTION instead (the
+        # running result becomes operand 0) to preserve legacy behaviour.
+        return "BOOLEAN"
     if canonical == "overlap":
         return "OVERLAP"
     if canonical == "expand_subtract":
@@ -302,13 +310,12 @@ def _attach_config(
     if canonical == "crop_to_boundary":
         if not structures:
             raise LegacySynthesisError("crop_to_boundary needs boundary structure(s)")
-        from ..models import CropBoundary, CropRuleConfig
-
-        config = CropRuleConfig.objects.create(pipeline_rule=rule, source=prev_name)
-        for i, boundary in enumerate(structures, start=1):
-            CropBoundary.objects.create(
-                crop_rule=config, boundary_roi=boundary, order=i
-            )
+        # Legacy crop_to_boundary = running result INTERSECT each boundary.
+        # Synthesize it as a BOOLEAN INTERSECTION (operand 0 = the running
+        # result, the rest = the boundary structures) so legacy pipelines keep
+        # their intersection semantics. The RBS CROP rule type now means
+        # expand-then-subtract, which is NOT what legacy crop did.
+        _build_boolean(rule, "intersection", [prev_name] + list(structures))
         return
 
     if canonical in _CLEANUP_OPS:
