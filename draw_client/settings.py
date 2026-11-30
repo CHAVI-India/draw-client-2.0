@@ -80,6 +80,7 @@ INSTALLED_APPS = [
     'spatial_overlap',
     'rule_based_segmentation',
     'dicom_server',
+    'help_center',
 ]
 
 # Crispy Forms Configuration for Tailwind CSS
@@ -197,6 +198,10 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+
+# Help Center: Diataxis-organized Markdown docs served from the repo tree.
+HELP_DOCS_ROOT = BASE_DIR / "docs" / "help"
+HELP_STALE_DAYS = 180
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

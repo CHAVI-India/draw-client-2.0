@@ -29,4 +29,5 @@ urlpatterns = [
     path('spatial-overlap/', include('spatial_overlap.urls')),
     path('rule-based-segmentation/', include('rule_based_segmentation.urls')),
     path('logs/', include('log_console.urls')),
+    path('help/', include('help_center.urls')),
 ]
