@@ -31,6 +31,13 @@ jobs:
     - name: Install dependencies
       run: pip install -r requirements.txt
 
+    - name: Generate field encryption key
+      # The settings module builds a Fernet crypter from FIELD_ENCRYPTION_KEY
+      # at import time. check_docs never encrypts or decrypts anything, so a
+      # freshly generated key is all that is needed to load the app in CI.
+      run: |
+        echo "FIELD_ENCRYPTION_KEY=$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+
     - name: Validate help docs
       run: python manage.py check_docs
 
