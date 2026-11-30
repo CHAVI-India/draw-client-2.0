@@ -1,10 +1,10 @@
 ---
 title: Browse and export spatial overlap metrics
 summary: See every computed overlap metric, filter by metric type, and download a CSV.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: review all spatial overlap metrics computed so far — across
 comparisons — filter them, open the underlying comparison, and export the

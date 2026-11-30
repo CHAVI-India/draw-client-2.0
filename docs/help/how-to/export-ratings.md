@@ -1,10 +1,10 @@
 ---
 title: Export RT structure ratings
 summary: View and export contour quality ratings as a CSV (one row per VOI).
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: review the contour quality ratings your team has recorded and export
 them as a CSV for analysis, audit, or the model-improvement dataset.*

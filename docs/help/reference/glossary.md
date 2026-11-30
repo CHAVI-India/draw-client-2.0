@@ -1,10 +1,10 @@
 ---
 title: Glossary
 summary: Plain-language definitions of the clinical, imaging, and DRAW terms used throughout the help center.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Reference: terms as they are used in the DRAW client help. Where a term has a
 DICOM-standard meaning, it is noted.*

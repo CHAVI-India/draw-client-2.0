@@ -1,10 +1,10 @@
 ---
 title: Run a rule-based segmentation job
 summary: Run a pipeline against an RT structure set (uploaded, existing, or pulled from a remote PACS) and download the resulting RT structure.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: take an input RT structure set, run a pipeline's ROI operations on it
 (margins, Boolean combinations, cleanup…), and download the resulting RT

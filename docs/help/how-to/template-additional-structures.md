@@ -1,10 +1,10 @@
 ---
 title: Add additional structures to a template
 summary: Build an additional-structures pipeline (margins, Boolean combinations, cleanups) on top of a template's autosegmented structures.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: extend an autosegmentation template with derived ROIs — for example
 margins (PTV = GTV + 5 mm), Boolean combinations (Kidneys = Kidney_L or

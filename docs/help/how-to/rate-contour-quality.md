@@ -1,10 +1,10 @@
 ---
 title: Rate contour quality
 summary: Record how good an autosegmented structure set is — overall and per structure — using the three rating entry points.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: record a structured quality rating for an autosegmented RT structure
 set. Ratings build the audit/improvement dataset the DRAW team uses to measure

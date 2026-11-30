@@ -1,10 +1,10 @@
 ---
 title: Application inventory
 summary: Every area of the DRAW client, what it does, and which roles can see it.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Reference: a map of the whole application — the menu structure, what each
 page is for, and the permissions that control visibility.*

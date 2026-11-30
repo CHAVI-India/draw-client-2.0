@@ -1,10 +1,10 @@
 ---
 title: Export a DICOM series
 summary: Download a patient's CT series together with its RT structure set as a DICOM zip.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: get a DICOM file (zip) of a processed series — the CT images plus the
 received RT structure set, with patient identifiers restored — so you can move

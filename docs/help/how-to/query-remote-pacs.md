@@ -1,10 +1,10 @@
 ---
 title: Query a remote PACS
 summary: Search a remote PACS (C-FIND), pull studies to DRAW (C-MOVE/C-GET), and push series out (C-STORE).
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: admin-staff
----
+------
 
 *Goal: move data with remote PACS — find studies on them, retrieve them into
 DRAW so they flow through the pipeline, and send series out to other nodes.*

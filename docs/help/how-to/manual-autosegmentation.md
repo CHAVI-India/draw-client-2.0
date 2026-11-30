@@ -1,10 +1,10 @@
 ---
 title: Start autosegmentation manually
 summary: Bypass automatic rule matching and process a DICOM series with a template you choose.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: run autosegmentation on one or more series using a specific template you
 pick, instead of relying on automatic rule matching.*

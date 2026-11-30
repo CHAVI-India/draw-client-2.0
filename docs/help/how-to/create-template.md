@@ -1,10 +1,10 @@
 ---
 title: Create an autosegmentation template
 summary: Define a template that bundles an autosegmentation model with the clinical structure names and colors it should produce.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: create an autosegmentation template — the link between a deep-learning
 segmentation model (hosted by the DRAW API) and the clinical structure names,

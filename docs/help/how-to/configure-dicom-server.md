@@ -1,10 +1,10 @@
 ---
 title: Configure the DICOM server
 summary: Start and stop the built-in DICOM service, tune its network/storage/security settings, and control which senders are allowed.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: admin-staff
----
+------
 
 *Goal: operate DRAW's built-in DICOM SCP service — start/stop it, verify
 storage and transaction health, and adjust its configuration so your site's

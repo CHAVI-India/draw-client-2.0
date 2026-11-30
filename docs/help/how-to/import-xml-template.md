@@ -1,10 +1,10 @@
 ---
 title: Import a template from Eclipse XML
 summary: Import structure names, types, and colors from a Varian Eclipse structure template into an autosegmentation template.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: populate an autosegmentation template's structure properties (ROI
 labels, types, colors) from a Varian Eclipse XML structure template or

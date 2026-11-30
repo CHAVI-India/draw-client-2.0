@@ -1,10 +1,10 @@
 ---
 title: Create a rule-based segmentation pipeline
 summary: Define an ordered set of ROI operations (margins, Boolean logic, cleanup…) that turn input structures into derived ROIs.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: build a rule-based segmentation pipeline — a named, reusable sequence
 of ROI operations that you can run against any RT structure set, and share

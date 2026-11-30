@@ -1,10 +1,10 @@
 ---
 title: Monitor automatic DICOM series processing
 summary: Watch planning CT series move through the automatic segmentation pipeline and find out what a state means.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: confirm that incoming CT series are being segmented automatically, and
 understand what you see on the Series Processing Status page.*

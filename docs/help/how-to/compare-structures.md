@@ -1,10 +1,10 @@
 ---
 title: Compare autosegmented contours with a reference
 summary: Upload an expert-contoured reference RT structure and compute spatial overlap metrics against the autosegmented structures.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: measure how well an autosegmented RT structure set matches an
 expert-contoured reference — Dice, Jaccard, Hausdorff, surface distance, MDC

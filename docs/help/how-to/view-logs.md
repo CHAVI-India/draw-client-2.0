@@ -1,10 +1,10 @@
 ---
 title: View the Log Console
 summary: Live-tail the application's logs in the browser, filter by level, and download log files.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: admin-staff
----
+------
 
 *Goal: watch the application's logs live while you reproduce a problem,
 filter the noise, and grab log files to send to the DRAW team.*

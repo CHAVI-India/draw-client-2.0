@@ -1,10 +1,10 @@
 ---
 title: Statuses and error messages
 summary: Every processing state a series can be in, what it means, and what to do about it.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Reference: the complete set of processing states shown on
 [Series Processing Status](/help/how-to/monitor-series-processing/), the

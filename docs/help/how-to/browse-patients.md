@@ -1,10 +1,10 @@
 ---
 title: Browse patients, studies, and series
 summary: Find a patient's CT studies, series, processing state, and RT structure sets.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: locate a patient's DICOM data in the system — from the patient list down
 to the RT structure sets produced for a series.*

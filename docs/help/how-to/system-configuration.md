@@ -1,10 +1,10 @@
 ---
 title: System configuration
 summary: Point the client at the DRAW API, set the DICOM datastore folder, and tune which series get processed.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: admin-staff
----
+------
 
 *Goal: configure the site-level settings that connect this DRAW client to the
 DRAW API server, define where DICOM data lives on disk, and control which

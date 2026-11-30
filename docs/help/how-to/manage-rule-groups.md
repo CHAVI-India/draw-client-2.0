@@ -1,10 +1,10 @@
 ---
 title: Manage rule groups
 summary: Define which DICOM series are autosegmented automatically — and with which template — using rules on DICOM tags.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: make automatic processing route the right series to the right
 autosegmentation template, by defining rule groups, rulesets, and rules on

@@ -1,10 +1,10 @@
 ---
 title: Edit a template
 summary: Update a template's name, description, model selection, and structure mappings.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Goal: change an existing autosegmentation template — its clinical name or
 description, which model it uses, or the structure names and colors it

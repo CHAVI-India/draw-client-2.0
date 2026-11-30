@@ -1,10 +1,10 @@
 ---
 title: Use the DICOM viewer
 summary: Navigate CT slices, show and hide structure overlays, and window the images in the built-in viewer.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: inspect an RT structure set on top of the CT slices in DRAW's built-in
 DICOM viewer.*

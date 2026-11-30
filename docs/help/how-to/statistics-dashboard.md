@@ -1,10 +1,10 @@
 ---
 title: Use the statistics dashboard
 summary: See throughput and failure rates for the processing pipeline across today, this week, and the past week.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: all
----
+------
 
 *Goal: check how much the system processed and how it performed — volumes,
 completions, failures, and median processing time — without digging through

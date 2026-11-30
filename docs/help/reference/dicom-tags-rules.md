@@ -1,10 +1,10 @@
 ---
 title: DICOM tags, operators, and rule matching
 summary: Reference for the tags you can build rules on, the operators, value-representation rules, and how the matcher combines rules.
-updated: 2026-11-30
+updated: '2026-11-30'
 status: current
 audience: physicists
----
+------
 
 *Reference: everything you need to write correct rules in
 [Manage rule groups](/help/how-to/manage-rule-groups/).*
