@@ -51,6 +51,249 @@
     REMOVE_PROTRUSIONS: { label: "Remove Protrusions", params: ["protrusion_size_mm"] },
   };
 
+  // -----------------------------------------------------------------------
+  // Operation help: a small self-contained visual guide (SVG glyph +
+  // plain-English description) so a user can see, at a glance, what each
+  // operation does to the structures. Rendered inside a default-collapsed
+  // <details> at the top of the builder (see _renderOperationHelp). It is
+  // part of the builder, so it appears in BOTH the RBS pipeline form and the
+  // template "additional structures" editor (which reuse this class).
+  //
+  // Visual language: blue = source/primary structure, amber = the second /
+  // boundary / avoid structure, green = the operation's result. The left
+  // shows the input, the right shows the expected output.
+  // -----------------------------------------------------------------------
+  const HELP_BLUE = "#3b82f6", HELP_BLUE_S = "#1d4ed8";
+  const HELP_AMBER = "#f59e0b", HELP_AMBER_S = "#b45309";
+  const HELP_GREEN = "#10b981", HELP_GREEN_S = "#047857";
+  const HELP_ARROW = "#9ca3af";
+
+  function helpSvg(inner) {
+    return '<svg viewBox="0 0 250 100" xmlns="http://www.w3.org/2000/svg" class="w-full h-auto" role="img" aria-hidden="true">' + inner + "</svg>";
+  }
+  const HELP_ARROW_PATH =
+    '<path d="M100 50 H132 M126 44 L134 50 L126 56" fill="none" stroke="' + HELP_ARROW + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+  // The shared pair of overlapping boxes used by the boolean glyphs.
+  const HELP_TWO_BOXES =
+    '<rect x="14" y="26" width="36" height="36" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+    '<rect x="34" y="40" width="36" height="36" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>';
+  // Result silhouettes of that box pair (in the input coordinate space;
+  // wrapped in a translate(140,0) group when drawn as the output).
+  const HELP_OUT_UNION = "M14,26 L50,26 L50,40 L70,40 L70,76 L34,76 L34,62 L14,62 Z";
+  const HELP_OUT_A_MINUS_B = "M14,26 L50,26 L50,40 L34,40 L34,62 L14,62 Z";
+  const HELP_OUT_B_MINUS_A = "M50,40 L70,40 L70,76 L34,76 L34,62 L50,62 Z";
+  function helpOutPath(d, extra) {
+    return '<g transform="translate(140,0)">' +
+      (extra || "") +
+      '<path d="' + d + '" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>';
+  }
+
+  const _OP_HELP = [
+    {
+      title: "Boolean — Union (OR)",
+      note: "Keep any voxel that is in at least one of the selected structures. The result is everything all of them cover, combined.",
+      svg: helpSvg(HELP_TWO_BOXES + HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><path d="' + HELP_OUT_UNION + '" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Boolean — Intersection (AND)",
+      note: "Keep only the voxels that every selected structure shares. The result is the region they all overlap.",
+      svg: helpSvg(HELP_TWO_BOXES + HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><rect x="34" y="40" width="16" height="22" rx="2" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Boolean — Subtract (AND NOT)",
+      note: "Keep the first structure with the second structure removed. The result is \u201cfirst minus the rest\u201d.",
+      svg: helpSvg(HELP_TWO_BOXES + HELP_ARROW_PATH + helpOutPath(HELP_OUT_A_MINUS_B)),
+    },
+    {
+      title: "Boolean — Exclusive OR (XOR)",
+      note: "Keep voxels that are in one structure but not both. The result is the non-overlapping parts of the combined shapes.",
+      svg: helpSvg(HELP_TWO_BOXES + HELP_ARROW_PATH +
+        '<g transform="translate(140,0)">' +
+        '<path d="' + HELP_OUT_A_MINUS_B + '" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<path d="' + HELP_OUT_B_MINUS_A + '" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Margin",
+      note: "Grow (positive mm) or shrink (negative mm) the source by a per-direction distance (L/R, A/P, superior/inferior). 0 leaves a side unchanged; the same value in all six directions gives a uniform margin.",
+      svg: helpSvg(
+        '<rect x="26" y="34" width="24" height="24" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)">' +
+        '<rect x="18" y="26" width="40" height="40" rx="4" fill="' + HELP_GREEN + '" fill-opacity="0.35" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<rect x="26" y="34" width="24" height="24" rx="3" fill="none" stroke="' + HELP_GREEN_S + '" stroke-width="1.2" stroke-dasharray="3 2"/>' +
+        '<path d="M38 26 v-6 m-3 3 l3 -3 l3 3" stroke="' + HELP_GREEN_S + '" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M38 66 v6 m-3 -3 l3 3 l3 -3" stroke="' + HELP_GREEN_S + '" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M18 46 h-6 m3 -3 l-3 3 l3 3" stroke="' + HELP_GREEN_S + '" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M58 46 h6 m-3 -3 l3 3 l3 -3" stroke="' + HELP_GREEN_S + '" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</g>"),
+    },
+    {
+      title: "Crop to Boundary",
+      note: "Expand or contract the source by the per-direction margins, then crop the boundary structure(s) OUT of it. Result = expanded source minus the boundaries. (To keep only the part inside a boundary, use a Boolean Intersection instead.)",
+      svg: helpSvg(
+        '<rect x="14" y="22" width="42" height="42" rx="4" fill="none" stroke="' + HELP_BLUE + '" stroke-width="1.5" stroke-dasharray="4 3"/>' +
+        '<rect x="22" y="30" width="26" height="26" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<rect x="40" y="44" width="24" height="24" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><path d="M16,26 L54,26 L54,46 L38,46 L38,64 L16,64 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Ring / Shell",
+      note: "Grow the source by a per-direction thickness, then remove the original source. The result is a hollow shell — the margin band around the source.",
+      svg: helpSvg(
+        '<rect x="24" y="30" width="28" height="28" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><path fill-rule="evenodd" d="M18,24 h40 v40 h-40 Z M28,34 h20 v20 h-20 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Overlap",
+      note: "Keep the part of the source that overlaps any of the other structures. Result = source \u2229 (the other structures combined).",
+      svg: helpSvg(HELP_TWO_BOXES + HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><rect x="34" y="40" width="16" height="22" rx="2" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Expand & Subtract",
+      note: "Expand the source by a per-direction distance, then remove the subtract structure from the expanded result.",
+      svg: helpSvg(
+        '<rect x="24" y="34" width="22" height="22" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<rect x="42" y="42" width="24" height="24" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><path d="M18,28 L52,28 L52,42 L42,42 L42,62 L18,62 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Avoid with Margin",
+      note: "Remove a per-direction margin around the \u201cavoid\u201d structure from the source — it carves a safety gap around the avoided structure.",
+      svg: helpSvg(
+        '<rect x="16" y="24" width="40" height="40" rx="4" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<circle cx="36" cy="44" r="5" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.2"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)">' +
+        '<path fill-rule="evenodd" d="M16,24 h40 v40 h-40 Z M36,44 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<circle cx="36" cy="44" r="5" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.2"/>' +
+        "</g>"),
+    },
+    {
+      title: "Intensity Range",
+      note: "Select voxels whose CT/HU values fall inside the given range(s), optionally limited by a seed or boundary structure. The result is the intensity-based region.",
+      svg: helpSvg(
+        '<defs><linearGradient id="__RH__-int" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000000"/><stop offset="0.5" stop-color="#888888"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>' +
+        '<rect x="12" y="30" width="54" height="30" rx="3" fill="url(#__RH__-int)" stroke="#6b7280" stroke-width="1"/>' +
+        '<rect x="30" y="30" width="20" height="30" fill="' + HELP_GREEN + '" fill-opacity="0.5" stroke="' + HELP_GREEN_S + '" stroke-width="1"/>' +
+        '<line x1="30" y1="26" x2="30" y2="64" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<line x1="50" y1="26" x2="50" y2="64" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<g transform="translate(140,0)"><ellipse cx="36" cy="45" rx="18" ry="14" fill="' + HELP_GREEN + '" fill-opacity="0.85" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+    },
+    {
+      title: "Cleanup — Smooth Surface",
+      note: "Smooth the contour surface to remove small jaggies while keeping the overall shape.",
+      svg: helpSvg(
+        '<path d="M20,50 L26,34 L34,44 L42,30 L50,44 L58,34 L62,50 L54,60 L40,54 L28,60 Z" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="16" ry="13" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Cleanup — Gaussian Smooth",
+      note: "Apply a Gaussian blur to soften the contour edges (a softer, more gradual boundary).",
+      svg: helpSvg(
+        '<defs><radialGradient id="__RH__-gs" cx="0.5" cy="0.5" r="0.6"><stop offset="0.55" stop-color="' + HELP_GREEN + '"/><stop offset="1" stop-color="' + HELP_GREEN + '" stop-opacity="0.15"/></radialGradient></defs>' +
+        '<ellipse cx="36" cy="45" rx="14" ry="11" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="16" ry="13" fill="url(#__RH__-gs)"/>'),
+    },
+    {
+      title: "Cleanup — Fill Holes",
+      note: "Fill enclosed empty regions (holes) inside the structure so it becomes solid.",
+      svg: helpSvg(
+        '<path fill-rule="evenodd" d="M36,45 m-15,0 a15,12 0 1,0 30,0 a15,12 0 1,0 -30,0 Z M36,45 m-6,0 a6,5 0 1,0 12,0 a6,5 0 1,0 -12,0 Z" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="15" ry="12" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Cleanup — Remove Small Components",
+      note: "Drop disconnected fragments smaller than the size threshold, keeping the main body.",
+      svg: helpSvg(
+        '<ellipse cx="30" cy="45" rx="13" ry="11" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<ellipse cx="58" cy="30" rx="4" ry="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.2"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="13" ry="11" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Cleanup — Keep Largest Component",
+      note: "Keep only the largest connected fragment; everything else is removed.",
+      svg: helpSvg(
+        '<ellipse cx="30" cy="48" rx="13" ry="11" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<ellipse cx="58" cy="32" rx="8" ry="6" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.2"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="13" ry="11" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Cleanup — Keep N Largest Components",
+      note: "Keep the N largest connected fragments and remove the rest.",
+      svg: helpSvg(
+        '<ellipse cx="28" cy="48" rx="12" ry="10" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<ellipse cx="56" cy="32" rx="7" ry="5" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.2"/>' +
+        '<circle cx="60" cy="58" r="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.2"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="170" cy="48" rx="12" ry="10" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<ellipse cx="192" cy="34" rx="7" ry="5" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.2"/>'),
+    },
+    {
+      title: "Cleanup — Close Gaps",
+      note: "Bridge narrow gaps between parts of the structure so they merge into one.",
+      svg: helpSvg(
+        '<ellipse cx="26" cy="45" rx="10" ry="9" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<ellipse cx="52" cy="45" rx="10" ry="9" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="20" ry="10" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Cleanup — Remove Protrusions",
+      note: "Cut off small spikes or protrusions that stick out from the surface.",
+      svg: helpSvg(
+        '<ellipse cx="32" cy="46" rx="12" ry="10" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<path d="M40,40 L58,34 L44,48 Z" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.2"/>' +
+        HELP_ARROW_PATH +
+        '<ellipse cx="176" cy="45" rx="13" ry="10" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>'),
+    },
+    {
+      title: "Lattice Sphere (SFRT)",
+      note: "Fill the source PTV with a 3D lattice of equal-radius spheres. Can also create high/low spheres and void structures.",
+      svg: helpSvg(
+        '<rect x="20" y="28" width="32" height="32" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<defs><clipPath id="__RH__-ls"><rect x="156" y="24" width="40" height="40" rx="4"/></clipPath></defs>' +
+        '<rect x="156" y="24" width="40" height="40" rx="4" fill="#d1fae5" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<g clip-path="url(#__RH__-ls)" fill="' + HELP_GREEN + '">' +
+        '<circle cx="164" cy="32" r="6"/><circle cx="180" cy="32" r="6"/><circle cx="196" cy="32" r="6"/>' +
+        '<circle cx="164" cy="48" r="6"/><circle cx="180" cy="48" r="6"/><circle cx="196" cy="48" r="6"/>' +
+        '<circle cx="164" cy="64" r="6"/><circle cx="180" cy="64" r="6"/>' +
+        "</g>"),
+    },
+    {
+      title: "Lattice Rods (SFRT)",
+      note: "Fill the source PTV with a 2D grid of cylindrical rods. Can also create an inverse ROI (the part not covered by the rods).",
+      svg: helpSvg(
+        '<rect x="20" y="28" width="32" height="32" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        HELP_ARROW_PATH +
+        '<defs><clipPath id="__RH__-lr"><rect x="156" y="24" width="40" height="40" rx="4"/></clipPath></defs>' +
+        '<rect x="156" y="24" width="40" height="40" rx="4" fill="#d1fae5" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/>' +
+        '<g clip-path="url(#__RH__-lr)" fill="' + HELP_GREEN + '">' +
+        '<rect x="162" y="18" width="6" height="52" rx="3"/><rect x="176" y="18" width="6" height="52" rx="3"/><rect x="190" y="18" width="6" height="52" rx="3"/>' +
+        "</g>"),
+    },
+    {
+      title: "Empty",
+      note: "Create an empty ROI (no voxels). Used to add a placeholder structure with a specific name, colour and type.",
+      svg: helpSvg(
+        '<text x="38" y="50" font-size="16" fill="' + HELP_ARROW + '" text-anchor="middle">\u2205</text>' +
+        HELP_ARROW_PATH +
+        '<rect x="166" y="28" width="32" height="32" rx="4" fill="none" stroke="' + HELP_ARROW + '" stroke-width="1.5" stroke-dasharray="4 3"/>'),
+    },
+  ];
+
   function uuidv4() {
     return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
       (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)
@@ -84,6 +327,10 @@
       // fall back to the built-in list if none were supplied.
       this.ruleTypes = buildRuleTypeMap(this.options.ruleTypes) || RULE_TYPES;
       this.sampleRtstructUrl = this.options.sampleRtstructUrl || null;
+      // Unique per-instance prefix for the operation-help SVG ids (gradients /
+      // clip paths are document-global in SVG; this keeps two builders on one
+      // page from pointing at each other's defs).
+      this._helpId = "rh" + uuidv4().replace(/-/g, "").slice(0, 8);
 
       this.state = {
         rules: this.existingRules.map((r) => this._normalizeRule(r)),
@@ -94,6 +341,7 @@
 
     _init() {
       this.container.innerHTML = `
+        ${this._renderOperationHelp()}
         <div class="space-y-4">
           <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
             <h3 class="text-lg font-semibold">Pipeline Rules</h3>
@@ -424,6 +672,40 @@
       this._renderRulesList();
     }
 
+    // A default-collapsed visual guide to every operation. Rendered once, at
+    // the top of the builder, so it shows in both the RBS pipeline form and
+    // the template "additional structures" editor (both use this builder).
+    _renderOperationHelp() {
+      const cards = _OP_HELP
+        .map(
+          (op) => `
+            <div class="border border-gray-200 rounded-md p-3 bg-white">
+              ${op.svg}
+              <div class="text-sm font-medium text-gray-800 mt-2">${op.title}</div>
+              <div class="text-xs text-gray-600 mt-1 leading-relaxed">${op.note}</div>
+            </div>`
+        )
+        .join("");
+      const html = `
+        <details class="mb-4 border border-gray-200 rounded-md bg-gray-50">
+          <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-800 flex items-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            What each operation does (visual guide)
+          </summary>
+          <div class="px-4 pb-4 pt-1">
+            <p class="text-xs text-gray-600 mb-3 leading-relaxed">
+              Each card shows the input structure(s) on the left — blue is the
+              source/primary, amber is the second / boundary / avoid structure —
+              and the expected result on the right in green. Expand any rule to
+              set its exact values; this guide is a quick visual reference only.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}</div>
+          </div>
+        </details>
+      `;
+      return html.split("__RH__").join(this._helpId);
+    }
+
     _renderRulesList() {
       const list = this.container.querySelector("#rbs-rules-list");
       if (this.state.rules.length === 0) {
@@ -452,6 +734,7 @@
                 <div>
                   <div class="flex items-center space-x-2">
                     <span class="text-xs font-mono text-gray-500">${index + 1}</span>
+                    ${rule.output_action !== "INTERMEDIATE" ? `<span class="w-3 h-3 rounded-full border border-gray-300" style="background-color: ${this._escapeHtml(rule.output_color)}" title="ROI colour: ${this._escapeHtml(rule.output_color)}"></span>` : ""}
                     <span class="font-medium">${this._escapeHtml(rule.name || "Unnamed")}</span>
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">${this.ruleTypes[rule.rule_type] || rule.rule_type}</span>
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${rule.output_action === "CREATE_NEW" ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}">${rule.output_action === "CREATE_NEW" ? "Create" : "Replace"}</span>
