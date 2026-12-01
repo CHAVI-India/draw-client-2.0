@@ -22,7 +22,7 @@
             {% if not cfg.margin_l_mm and not cfg.margin_r_mm and not cfg.margin_a_mm and not cfg.margin_p_mm and not cfg.margin_h_mm and not cfg.margin_f_mm %} {{ cfg.margin_mm|default:"0" }} mm (legacy uniform){% endif %}
         {% endwith %}    {% elif rule.rule_type == "CROP" %}
         {% with cfg=rule.crop_config %}
-            Crop {{ cfg.source }} from {% for b in cfg.boundaries.all %}{{ b.boundary_roi }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if cfg.margin_l_mm or cfg.margin_r_mm or cfg.margin_a_mm or cfg.margin_p_mm or cfg.margin_h_mm or cfg.margin_f_mm %} (margins:{% if cfg.margin_l_mm %} L {{ cfg.margin_l_mm }}mm{% endif %}{% if cfg.margin_r_mm %} R {{ cfg.margin_r_mm }}mm{% endif %}{% if cfg.margin_a_mm %} A {{ cfg.margin_a_mm }}mm{% endif %}{% if cfg.margin_p_mm %} P {{ cfg.margin_p_mm }}mm{% endif %}{% if cfg.margin_h_mm %} H {{ cfg.margin_h_mm }}mm{% endif %}{% if cfg.margin_f_mm %} F {{ cfg.margin_f_mm }}mm{% endif %}){% endif %}
+            Subtract {% for b in cfg.boundaries.all %}{{ b.boundary_roi }}{% if not forloop.last %}, {% endif %}{% endfor %} from {{ cfg.source }}{% if cfg.margin_l_mm or cfg.margin_r_mm or cfg.margin_a_mm or cfg.margin_p_mm or cfg.margin_h_mm or cfg.margin_f_mm %} (margins:{% if cfg.margin_l_mm %} L {{ cfg.margin_l_mm }}mm{% endif %}{% if cfg.margin_r_mm %} R {{ cfg.margin_r_mm }}mm{% endif %}{% if cfg.margin_a_mm %} A {{ cfg.margin_a_mm }}mm{% endif %}{% if cfg.margin_p_mm %} P {{ cfg.margin_p_mm }}mm{% endif %}{% if cfg.margin_h_mm %} H {{ cfg.margin_h_mm }}mm{% endif %}{% if cfg.margin_f_mm %} F {{ cfg.margin_f_mm }}mm{% endif %}){% endif %}
         {% endwith %}
     {% elif rule.rule_type == "CLEANUP" %}
         {{ rule.cleanup_config.get_operation_display }} on {{ rule.cleanup_config.source }}
@@ -53,11 +53,11 @@
                 {% if cfg.distance_a_mm %} A {{ cfg.distance_a_mm }}mm{% endif %}
                 {% if cfg.distance_p_mm %} P {{ cfg.distance_p_mm }}mm{% endif %}
                 {% if cfg.distance_h_mm %} H {{ cfg.distance_h_mm }}mm{% endif %}
-                {% if cfg.distance_f_mm %} F {{ cfg.distance_f_mm }}mm{% endif %}, subtract {{ cfg.subtract }}
+                {% if cfg.distance_f_mm %} F {{ cfg.distance_f_mm }}mm{% endif %}, subtract {% for o in cfg.others.all %}{{ o.other_roi }}{% if not forloop.last %}, {% endif %}{% endfor %}
             {% elif cfg.variant == "UNIFORM" %}
-                Expand {{ cfg.source }} by {{ cfg.distance_mm }} mm (legacy uniform), subtract {{ cfg.subtract }}
+                Expand {{ cfg.source }} by {{ cfg.distance_mm }} mm (legacy uniform), subtract {% for o in cfg.others.all %}{{ o.other_roi }}{% if not forloop.last %}, {% endif %}{% endfor %}
             {% else %}
-                Anisotropic expand {{ cfg.source }} (x={{ cfg.distance_x_mm }} y={{ cfg.distance_y_mm }} z={{ cfg.distance_z_mm }} mm, legacy), subtract {{ cfg.subtract }}
+                Anisotropic expand {{ cfg.source }} (x={{ cfg.distance_x_mm }} y={{ cfg.distance_y_mm }} z={{ cfg.distance_z_mm }} mm, legacy), subtract {% for o in cfg.others.all %}{{ o.other_roi }}{% if not forloop.last %}, {% endif %}{% endfor %}
             {% endif %}
         {% endwith %}
     {% elif rule.rule_type == "AVOID_MARGIN" %}

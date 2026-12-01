@@ -119,7 +119,7 @@ class EndToEndTemplateGenerationTests(TestCase):
             {"rule_type": "EXPAND_SUBTRACT", "name": "ES1",
              "output_action": "CREATE_NEW", "output_roi_type": "OTHER",
              "output_color": "255\\0\\255",
-             "config": {"source": "CTV", "subtract": "OAR", "distance_mm": 5.0},
+             "config": {"source": "CTV", "others": ["OAR"], "distance_mm": 5.0},
              "tempId": "r6"},
             # contract (negative margin)
             {"rule_type": "MARGIN", "name": "CtvShrink",
@@ -168,7 +168,7 @@ class EndToEndTemplateGenerationTests(TestCase):
              "config": {"source": "CTV", "thickness_mm": 2.0}, "tempId": "r1"},
             {"rule_type": "EXPAND_SUBTRACT", "name": "ES1",
              "output_action": "CREATE_NEW", "output_roi_type": "OTHER",
-             "config": {"source": "CTV", "subtract": "OAR", "distance_mm": 5.0},
+             "config": {"source": "CTV", "others": ["OAR"], "distance_mm": 5.0},
              "tempId": "r2"},
         ])
 

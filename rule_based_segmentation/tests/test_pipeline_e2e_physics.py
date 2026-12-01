@@ -209,8 +209,9 @@ def build_pipeline_spec():
             {"rule_type": "BOOLEAN", "name": "PTV_Elec_Body", "output_roi_type": "PTV",
              "output_color": "#FF5C5C",
              "config": _op("INTERSECTION", _roi("PTV_Elective"), _roi("BODY"))},
-            # 23b. The CROP rule type (expand-then-crop-out): PTV grown 10 mm
-            #      superior/inferior, with both lungs cropped out of the result.
+            # 23b. The CROP rule type (source − expand(boundaries)): the PTV is
+            #      kept, with a 10 mm S/I margin grown around the lungs and
+            #      subtracted (a safety gap around the lungs).
             {"rule_type": "CROP", "name": "PTV_10mm_NoLung", "output_roi_type": "PTV",
              "output_color": "#FFAAAA",
              "config": {"source": "PTV", "boundaries": ["Lung_Total"],
@@ -608,18 +609,23 @@ class PhysicsMegaPipelineTests(TestCase):
         # Elective PTV cropped to the body stays inside both operands.
         self.assertTrue(subset("PTV_Elec_Body", "PTV_Elective"))
         self.assertTrue(subset("PTV_Elec_Body", "BODY"))
-        # CROP (expand-then-crop-out): the 10 mm S/I-grown PTV with the lungs
-        # cropped out keeps zero lung voxels and contains the lung-free PTV.
+        # CROP (source − expand(boundaries)): the PTV with a 10 mm S/I margin
+        # around the lungs carved out. It stays inside the PTV, keeps zero lung
+        # voxels, lies within the lung-free PTV, and is strictly smaller than
+        # the plain lung-free PTV (the grown-lung margin ate into it).
+        self.assertTrue(subset("PTV_10mm_NoLung", "PTV"))
         self.assertEqual(
             int(np.logical_and(arr("PTV_10mm_NoLung"), arr("Lung_Total")).sum()), 0,
         )
         ptv_no_lung = np.logical_and(arr("PTV"), ~arr("Lung_Total"))
         self.assertTrue(
             np.array_equal(
-                np.logical_and(ptv_no_lung, arr("PTV_10mm_NoLung")), ptv_no_lung,
+                np.logical_and(ptv_no_lung, arr("PTV_10mm_NoLung")),
+                arr("PTV_10mm_NoLung"),
             ),
-            "PTV_10mm_NoLung must contain the lung-free part of the PTV",
+            "PTV_10mm_NoLung must lie within the lung-free PTV",
         )
+        self.assertLess(vox("PTV_10mm_NoLung"), int(ptv_no_lung.sum()))
         self.assertGreater(vox("PTV_10mm_NoLung"), 0)
 
         # --- HU-derived (intensity) structures ------------------------------

@@ -21,6 +21,7 @@ from rule_based_segmentation.models import (
     CleanupRuleConfig,
     CropBoundary,
     CropRuleConfig,
+    ExpandSubtractOther,
     ExpandSubtractRuleConfig,
     IntensityRange,
     IntensityRuleConfig,
@@ -359,11 +360,11 @@ def _create_overlap_config(rule, config):
 
 
 def _create_expand_subtract_config(rule, config):
-    return ExpandSubtractRuleConfig.objects.create(
+    cfg = ExpandSubtractRuleConfig.objects.create(
         pipeline_rule=rule,
         variant=config.get("variant", "UNIFORM"),
         source=config.get("source", ""),
-        subtract=config.get("subtract", ""),
+        subtract="",
         distance_mm=config.get("distance_mm"),
         distance_x_mm=config.get("distance_x_mm"),
         distance_y_mm=config.get("distance_y_mm"),
@@ -376,6 +377,14 @@ def _create_expand_subtract_config(rule, config):
         distance_h_mm=config.get("distance_h_mm"),
         distance_f_mm=config.get("distance_f_mm"),
     )
+    for idx, other in enumerate(config.get("others", []), start=1):
+        if other:
+            ExpandSubtractOther.objects.create(
+                expand_subtract_rule=cfg,
+                other_roi=other,
+                order=idx,
+            )
+    return cfg
 
 
 def _create_avoid_margin_config(rule, config):

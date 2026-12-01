@@ -1,20 +1,20 @@
 {% load dicom_extras %}
 
 <div class="overflow-x-auto">
-    <table class="min-w-full divide-y divide-gray-200">
+    <table class="w-full divide-y divide-gray-200 table-fixed">
         <thead class="bg-gray-50">
             <tr>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Select</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Structure Name</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Category</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Modality</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Anatomic Region</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Description</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Model Name</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">DRAW Link</th>
-                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Details</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-14">Select</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[15%]">Structure Name</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[9%]">Category</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[7%]">Modality</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[12%]">Anatomic Region</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[14%]">Description</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[14%]">Model Name</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[7%]">DRAW Link</th>
+                <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[14%]">Details</th>
                 {% if system_config.show_dice_scores %}
-                    <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dice Score</th>
+                    <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[8%]">Dice Score</th>
                 {% endif %}
             </tr>
         </thead>
@@ -36,31 +36,31 @@
                                {% if structure.id|stringformat:"s" in selected_structure_ids %}checked{% endif %}
                                onchange="handleCheckboxChange(this)">
                     </td>
-                    <td class="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                    <td class="px-4 py-4 text-sm font-medium text-gray-900 truncate" title="{{ structure.map_tg263_primary_name|default:"N/A" }}">
                         {{ structure.map_tg263_primary_name|default:"N/A" }}
                     </td>
-                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                    <td class="px-4 py-4 text-sm text-gray-500 truncate" title="{{ structure.Major_Category|default:"N/A" }}">
                         {{ structure.Major_Category|default:"N/A" }}
                     </td>
-                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                    <td class="px-4 py-4 text-sm text-gray-500 truncate" title="{{ structure.delineation_modality|default:"N/A" }}">
                         {{ structure.delineation_modality|default:"N/A" }}
                     </td>
-                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                    <td class="px-4 py-4 text-sm text-gray-500 truncate" title="{{ structure.Anatomic_Group|default:"N/A" }}">
                         {{ structure.Anatomic_Group|default:"N/A" }}
                     </td>
-                    <td class="px-4 py-4 text-sm text-gray-500 max-w-xs truncate">
+                    <td class="px-4 py-4 text-sm text-gray-500 truncate" title="{{ structure.Description|default:"N/A" }}">
                         {{ structure.Description|default:"N/A" }}
                     </td>
-                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                    <td class="px-4 py-4 text-sm text-gray-500 truncate" title="{{ structure.model_name|default:"N/A" }}">
                         {{ structure.model_name|default:"N/A" }}
                     </td>
                     <td class="px-4 py-4 whitespace-nowrap text-sm">
                         {% if structure.id and system_config.draw_base_url %}
                             {% with base_url=system_config.draw_base_url %}
                                 {% if base_url|last == '/' %}
-                                    <a href="{{ base_url }}models/{{ structure.id }}"
+                                    <a href="{{ base_url }}models/structure/{{ structure.id }}"
                                 {% else %}
-                                    <a href="{{ base_url }}/models/{{ structure.id }}"
+                                    <a href="{{ base_url }}/models/structure/{{ structure.id }}"
                                 {% endif %}
                                        target="_blank"
                                        class="text-primary-600 hover:text-primary-900 hover:underline inline-flex items-center">

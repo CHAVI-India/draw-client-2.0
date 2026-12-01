@@ -227,15 +227,15 @@ def _h_crop_to_boundary(roles, params, image=None):
     boundaries = _multiple(roles, "boundaries", "crop_to_boundary")
     if not boundaries:
         raise OperationExecutionError("crop_to_boundary requires at least one boundary")
-    # Expand/contract the source by the six per-direction margins first
-    # (no-op when all margins are 0 / unset).
-    expanded = _expand(source, params, "margin")
-    # Then crop out (subtract) every boundary structure from it:
-    # result = expanded(source) − (B ∪ C ∪ …).
-    result = expanded
-    for boundary in boundaries:
-        result = operations.boolean_subtraction(result, boundary)
-    return result
+    # Keep the source, but first expand (or contract) the *others* (the
+    # boundary / crop-out structures) by the six per-direction margins, then
+    # remove that union from the source:
+    #   source − expand(boundaries ∪ …).
+    # (A negative margin contracts the union of the others.) With all margins
+    # at 0 this is just "source minus the boundaries".
+    combined = _fold(boundaries[0], boundaries[1:], operations.boolean_union)
+    expanded = _expand(combined, params, "margin")
+    return operations.boolean_subtraction(source, expanded)
 
 
 def _h_ring(roles, params, image=None):
@@ -257,9 +257,14 @@ def _h_overlap(roles, params, image=None):
 
 def _h_expand_subtract(roles, params, image=None):
     source = _single(roles, "source", "expand_subtract")
-    subtract = _single(roles, "subtract", "expand_subtract")
+    others = _multiple(roles, "others", "expand_subtract")
+    if not others:
+        raise OperationExecutionError("expand_subtract requires at least one other structure")
+    # Expand the source by the six per-direction distances, then remove the
+    # (union of) other structure(s) from it:
+    #   expand(source) − (o₁ ∪ o₂ ∪ …).
     expanded = _expand(source, params, "distance")
-    return operations.boolean_subtraction(expanded, subtract)
+    return _fold(expanded, others, operations.boolean_subtraction)
 
 
 def _h_avoid_margin(roles, params, image=None):

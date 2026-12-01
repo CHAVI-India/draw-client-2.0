@@ -237,8 +237,11 @@ def validate_expand_subtract_rule(rule):
     if not config.source:
         raise ValidationError({"source": "Source structure is required."})
 
-    if not config.subtract:
-        raise ValidationError({"subtract": "Structure to subtract is required."})
+    other_rois = [o.other_roi for o in config.others.all().order_by("order")]
+    if not other_rois and config.subtract:
+        other_rois = [config.subtract]
+    if not other_rois:
+        raise ValidationError({"others": "At least one other structure is required."})
 
     # Six-directional distances (preferred).
     if _has_directional(config, "distance"):

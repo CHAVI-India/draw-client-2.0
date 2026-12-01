@@ -67,9 +67,10 @@ class Task2PipelineFkTests(TestCase):
     def _build_margin_crop_pipeline(self):
         # Margin (grow CTV by 5 mm) -> Crop (crop the original CTV back out of
         # the grown structure): PTV_final is the 5 mm margin shell. The CROP
-        # rule type means expand-then-crop-out, so the crop-out structure here
-        # is the CTV itself (cropping against the Body would be empty, since
-        # the grown CTV lies fully inside it).
+        # rule type means source − expand(others); with no margins set this is
+        # the grown CTV minus the original CTV (the 5 mm shell). Cropping
+        # against the Body would be empty, since the grown CTV lies fully
+        # inside it.
         pipeline = SegmentationPipeline.objects.create(
             name="PTV_final generation", is_public=False, is_active=False,
         )

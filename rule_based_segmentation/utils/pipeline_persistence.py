@@ -21,6 +21,7 @@ from ..models import (
     CleanupRuleConfig,
     CropBoundary,
     CropRuleConfig,
+    ExpandSubtractOther,
     ExpandSubtractRuleConfig,
     IntensityRange,
     IntensityRuleConfig,
@@ -156,8 +157,8 @@ def _required_input_error(rule_data):
     elif rt == "EXPAND_SUBTRACT":
         if not _has(cfg.get("source")):
             return "needs a source structure (Expand & Subtract)"
-        if not _has(cfg.get("subtract")):
-            return "needs a subtract structure (Expand & Subtract)"
+        if not any(_has(o) for o in (cfg.get("others") or [])):
+            return "needs at least one other structure (Expand & Subtract)"
     elif rt == "AVOID_MARGIN":
         if not _has(cfg.get("source")):
             return "needs a source structure (Avoid-with-Margin)"
@@ -208,8 +209,9 @@ def _collect_required_structure_names(rule):
     elif rule_type == "EXPAND_SUBTRACT":
         if config.get("source"):
             names.add(config["source"])
-        if config.get("subtract"):
-            names.add(config["subtract"])
+        for other in config.get("others", []):
+            if other:
+                names.add(other)
     elif rule_type == "AVOID_MARGIN":
         if config.get("source"):
             names.add(config["source"])
@@ -393,11 +395,11 @@ def _save_overlap_config(rule, config):
 
 
 def _save_expand_subtract_config(rule, config):
-    ExpandSubtractRuleConfig.objects.create(
+    expand_subtract_config = ExpandSubtractRuleConfig.objects.create(
         pipeline_rule=rule,
         variant=config.get("variant", "UNIFORM"),
         source=config.get("source", ""),
-        subtract=config.get("subtract", ""),
+        subtract="",
         distance_mm=config.get("distance_mm"),
         distance_x_mm=config.get("distance_x_mm"),
         distance_y_mm=config.get("distance_y_mm"),
@@ -410,6 +412,13 @@ def _save_expand_subtract_config(rule, config):
         distance_h_mm=config.get("distance_h_mm"),
         distance_f_mm=config.get("distance_f_mm"),
     )
+    for idx, other in enumerate(config.get("others", []), start=1):
+        if other:
+            ExpandSubtractOther.objects.create(
+                expand_subtract_rule=expand_subtract_config,
+                other_roi=other,
+                order=idx,
+            )
 
 
 def _save_avoid_margin_config(rule, config):
@@ -633,10 +642,13 @@ def rule_to_json(rule):
         }
     elif rule.rule_type == "EXPAND_SUBTRACT":
         cfg = rule.expand_subtract_config
+        others = [o.other_roi for o in cfg.others.all().order_by("order")]
+        if not others and cfg.subtract:
+            others = [cfg.subtract]
         data["config"] = {
             "variant": cfg.variant,
             "source": cfg.source,
-            "subtract": cfg.subtract,
+            "others": others,
             "distance_mm": cfg.distance_mm,
             "distance_x_mm": cfg.distance_x_mm,
             "distance_y_mm": cfg.distance_y_mm,

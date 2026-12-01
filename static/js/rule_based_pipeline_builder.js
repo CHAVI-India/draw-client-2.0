@@ -15,11 +15,11 @@
     BOOLEAN: "Boolean Expression",
     INTENSITY: "Intensity Range",
     MARGIN: "Margin",
-    CROP: "Crop to Boundary",
+    CROP: "Subtract a Structure after Expanding Others",
     CLEANUP: "Cleanup / Refinement",
     RING: "Ring / Shell",
     OVERLAP: "Overlap",
-    EXPAND_SUBTRACT: "Expand & Subtract",
+    EXPAND_SUBTRACT: "Expand a Structure and Subtract from Others",
     AVOID_MARGIN: "Avoid with Margin",
     LATTICE_SPHERE: "Lattice Sphere (SFRT)",
     LATTICE_RODS: "Lattice Rods (SFRT)",
@@ -130,14 +130,14 @@
         "</g>"),
     },
     {
-      title: "Crop to Boundary",
-      note: "Expand or contract the source by the per-direction margins, then crop the boundary structure(s) OUT of it. Result = expanded source minus the boundaries. (To keep only the part inside a boundary, use a Boolean Intersection instead.)",
+      title: "Subtract a Structure after Expanding Others",
+      note: "The other structure(s) are expanded (or contracted) by the per-direction margins, then subtracted from the source. Result = source − expand(others). Positive margin = bigger cut-out; negative = smaller cut-out; 0 = plain subtract. (To grow the source and cut the others out of it, use “Expand a Structure and Subtract from Others”.)",
       svg: helpSvg(
-        '<rect x="14" y="22" width="42" height="42" rx="4" fill="none" stroke="' + HELP_BLUE + '" stroke-width="1.5" stroke-dasharray="4 3"/>' +
-        '<rect x="22" y="30" width="26" height="26" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
-        '<rect x="40" y="44" width="24" height="24" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>' +
+        '<rect x="14" y="22" width="42" height="42" rx="4" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
+        '<rect x="36" y="42" width="26" height="26" rx="3" fill="none" stroke="' + HELP_AMBER_S + '" stroke-width="1.2" stroke-dasharray="3 2"/>' +
+        '<rect x="40" y="46" width="18" height="18" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>' +
         HELP_ARROW_PATH +
-        '<g transform="translate(140,0)"><path d="M16,26 L54,26 L54,46 L38,46 L38,64 L16,64 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
+        '<g transform="translate(140,0)"><path d="M14,22 L56,22 L56,42 L36,42 L36,64 L14,64 Z" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
     },
     {
       title: "Ring / Shell",
@@ -154,8 +154,8 @@
         '<g transform="translate(140,0)"><rect x="34" y="40" width="16" height="22" rx="2" fill="' + HELP_GREEN + '" stroke="' + HELP_GREEN_S + '" stroke-width="1.5"/></g>'),
     },
     {
-      title: "Expand & Subtract",
-      note: "Expand the source by a per-direction distance, then remove the subtract structure from the expanded result.",
+      title: "Expand a Structure and Subtract from Others",
+      note: "Expand the source by the per-direction distances, then remove the other structure(s) from the expanded result. Result = expand(source) − (others). Positive distance = bigger source; negative = smaller; 0 = plain subtract. (To instead grow the others and cut them from the source, use “Subtract a Structure after Expanding Others”.)",
       svg: helpSvg(
         '<rect x="24" y="34" width="22" height="22" rx="3" fill="' + HELP_BLUE + '" stroke="' + HELP_BLUE_S + '" stroke-width="1.5"/>' +
         '<rect x="42" y="42" width="24" height="24" rx="3" fill="' + HELP_AMBER + '" stroke="' + HELP_AMBER_S + '" stroke-width="1.5" fill-opacity="0.9"/>' +
@@ -391,6 +391,12 @@
       // Convert legacy margin-like configs (variant/uniform_mm or x/y/z) onto
       // the six-directional form so previously-saved rules keep working.
       if (!config) return config;
+      // Migrate a legacy single `subtract` (EXPAND_SUBTRACT) onto the new
+      // multi-`others` form so the editor always works from config.others.
+      if (ruleType === "EXPAND_SUBTRACT" &&
+          ((!config.others || config.others.length === 0) && config.subtract)) {
+        config = Object.assign({}, config, { others: [config.subtract] });
+      }
       const prefix = {
         MARGIN: "margin",
         RING: "thickness",
@@ -480,7 +486,7 @@
         case "EXPAND_SUBTRACT":
           return {
             source: "",
-            subtract: "",
+            others: [""],
             distance_l_mm: 0.0,
             distance_r_mm: 0.0,
             distance_a_mm: 0.0,
@@ -617,7 +623,7 @@
         (cfg.others || []).forEach(add);
       } else if (rt === "EXPAND_SUBTRACT") {
         add(cfg.source);
-        add(cfg.subtract);
+        (cfg.others || []).forEach(add);
       } else if (rt === "AVOID_MARGIN") {
         add(cfg.source);
         add(cfg.avoid);
@@ -818,7 +824,7 @@
         case "CROP": {
           const d = this._summarizeDirectionalValues(cfg, "margin");
           const margins = d ? ` (margins: ${d})` : "";
-          return `Crop ${cfg.source} from ${cfg.boundaries.join(", ")}${margins}`;
+          return `Subtract ${cfg.boundaries.join(", ")} from ${cfg.source}${margins}`;
         }
         case "CLEANUP":
           return `${CLEANUP_OPERATIONS[cfg.operation].label} on ${cfg.source}`;
@@ -830,7 +836,8 @@
         }
         case "EXPAND_SUBTRACT": {
           const d = this._summarizeDirectionalValues(cfg, "distance");
-          return d ? `Expand ${cfg.source} by ${d}, subtract ${cfg.subtract}` : `No expansion on ${cfg.source}, subtract ${cfg.subtract}`;
+          const others = (cfg.others || []).join(", ");
+          return d ? `Expand ${cfg.source} by ${d}, subtract ${others}` : `No expansion on ${cfg.source}, subtract ${others}`;
         }
         case "AVOID_MARGIN": {
           const d = this._summarizeDirectionalValues(cfg, "margin");
@@ -1318,7 +1325,7 @@
     }
 
     // Six per-direction number inputs, ids `${idPrefix}-${k}`.
-    _directionalInputGrid(idPrefix, prefix, cfg) {
+    _directionalInputGrid(idPrefix, prefix, cfg, allowNegative = false) {
       const dirs = [
         ["l", "Left"], ["r", "Right"], ["a", "Anterior"],
         ["p", "Posterior"], ["h", "Superior (Head)"], ["f", "Inferior (Feet)"],
@@ -1327,7 +1334,7 @@
         ([k, label]) => `
           <div>
             <label class="block text-sm font-medium text-gray-700">${label} (mm)</label>
-            <input type="number" step="any" min="0" id="${idPrefix}-${k}" value="${cfg[`${prefix}_${k}_mm`] ?? 0}"
+            <input type="number" step="any" ${allowNegative ? "" : 'min="0"'} id="${idPrefix}-${k}" value="${cfg[`${prefix}_${k}_mm`] ?? 0}"
                    class="mt-1 block w-full border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm px-3 py-2">
           </div>`
       ).join("");
@@ -1388,18 +1395,39 @@
     }
 
     _renderExpandSubtractEditor(config) {
+      const othersHtml = (config.others || []).map(
+        (b, idx) => `
+          <div class="flex items-center space-x-2 rbs-es-other">
+            ${this._renderStructureSelect("rbs-es-other-" + idx, b, true, "rbs-es-other-select")}
+            <button type="button" class="rbs-remove-es-other text-red-600 hover:text-red-800" title="Remove structure">×</button>
+          </div>
+        `
+      ).join("");
       return `
         <div class="space-y-4">
           <div>
-            <label class="block text-sm font-medium text-gray-700">Structure to Expand</label>
+            <label class="block text-sm font-medium text-gray-700">Source Structure (expanded, then kept)</label>
             ${this._renderStructureSelect("rbs-es-source", config.source)}
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700">Structure to Subtract</label>
-            ${this._renderStructureSelect("rbs-es-subtract", config.subtract, true)}
+          <div class="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 leading-relaxed">
+            The source is first <b>expanded (or contracted)</b> by the
+            per-direction distances below, then each <b>other</b> structure is
+            <b>subtracted</b> from it — result&nbsp;=&nbsp;expanded
+            source&nbsp;−&nbsp;(others). A <b>positive</b> distance expands the
+            source toward that side; a <b>negative</b> distance contracts it; 0
+            leaves that side unchanged. (To keep the source and instead cut a
+            margin <i>around</i> the other structures, use “Subtract a
+            Structure after Expanding Others”.)
           </div>
-          ${this._directionalHelpBox("expand")}
-          ${this._directionalInputGrid("rbs-es", "distance", config)}
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Distances (expand / contract the source)</label>
+            ${this._directionalInputGrid("rbs-es", "distance", config, true)}
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Others (subtracted from the expanded source)</label>
+            <div id="rbs-es-others" class="space-y-2 mt-1">${othersHtml}</div>
+            <button type="button" id="rbs-add-es-other" class="mt-2 text-sm text-primary-600 hover:text-primary-800">+ Add other structure</button>
+          </div>
         </div>
       `;
     }
@@ -1675,27 +1703,26 @@
       return `
         <div class="space-y-4">
           <div>
-            <label class="block text-sm font-medium text-gray-700">Source Structure</label>
+            <label class="block text-sm font-medium text-gray-700">Source Structure (kept)</label>
             ${this._renderStructureSelect("rbs-crop-source", config.source)}
           </div>
           <div class="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 leading-relaxed">
-            The source is first <b>expanded (or contracted)</b> by the
-            per-direction margins below, then each <b>crop-out</b> structure is
-            <b>subtracted</b> from it — result&nbsp;=&nbsp;expanded
-            source&nbsp;−&nbsp;(crop-out structures). A <b>positive</b> margin
-            expands the source toward that side; a <b>negative</b> margin
-            contracts it; 0 leaves that side unchanged. If you need to keep
-            only the part of a structure <i>inside</i> a boundary
-            (intersection), use a Boolean AND (Intersection) rule instead.
+            The <b>other</b> structures are first <b>expanded (or contracted)</b>
+            by the per-direction margins below, then that union is
+            <b>subtracted</b> from the source — result&nbsp;=&nbsp;source&nbsp;−&nbsp;expand(others).
+            A <b>positive</b> margin grows the others (a bigger cut-out); a
+            <b>negative</b> margin contracts them (a smaller cut-out); 0 leaves a
+            side unchanged. (To instead grow the source and cut the others out
+            of it, use “Expand a Structure and Subtract from Others”.)
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700">Margins (expand / contract the source)</label>
-            <div class="grid grid-cols-2 gap-3 mt-1">${inputs}</div>
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700">Crop-out Structures (subtracted from the expanded source)</label>
+            <label class="block text-sm font-medium text-gray-700">Others (expanded, then subtracted from the source)</label>
             <div id="rbs-crop-boundaries" class="space-y-2 mt-1">${boundariesHtml}</div>
-            <button type="button" id="rbs-add-boundary" class="mt-2 text-sm text-primary-600 hover:text-primary-800">+ Add crop-out structure</button>
+            <button type="button" id="rbs-add-boundary" class="mt-2 text-sm text-primary-600 hover:text-primary-800">+ Add other structure</button>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700">Margins (expand / contract the others above)</label>
+            <div class="grid grid-cols-2 gap-3 mt-1">${inputs}</div>
           </div>
         </div>
       `;
@@ -1843,6 +1870,11 @@
         btn.onclick = () => btn.closest(".rbs-overlap-other").remove();
       });
     }
+    _attachEsOtherRemoveListeners() {
+      this.container.querySelectorAll(".rbs-remove-es-other").forEach((btn) => {
+        btn.onclick = () => btn.closest(".rbs-es-other").remove();
+      });
+    }
 
     _collectConfigFromEditor(rule) {
       let cfg = rule.config;
@@ -1899,10 +1931,14 @@
           break;
         case "EXPAND_SUBTRACT":
           cfg.source = this._getValue("#rbs-es-source");
-          cfg.subtract = this._getValue("#rbs-es-subtract");
+          cfg.others = [];
+          this.container.querySelectorAll(".rbs-es-other-select").forEach((select) => {
+            if (select.value) cfg.others.push(select.value);
+          });
           for (const k of ["l", "r", "a", "p", "h", "f"]) {
             cfg[`distance_${k}_mm`] = parseFloat(this._getValue(`#rbs-es-${k}`)) || 0;
           }
+          delete cfg.subtract;
           delete cfg.variant;
           delete cfg.kernel_type;
           delete cfg.distance_mm;
@@ -2029,7 +2065,18 @@
         this._attachOverlapRemoveListeners();
       }
       if (ruleType === "EXPAND_SUBTRACT") {
-        // Six-directional distances; nothing to wire up.
+        this.container.querySelector("#rbs-add-es-other").addEventListener("click", () => {
+          const othersDiv = this.container.querySelector("#rbs-es-others");
+          const div = document.createElement("div");
+          div.className = "flex items-center space-x-2 rbs-es-other";
+          div.innerHTML = `
+            ${this._renderStructureSelect("rbs-es-other-" + Date.now(), "", true, "rbs-es-other-select")}
+            <button type="button" class="rbs-remove-es-other text-red-600 hover:text-red-800" title="Remove structure">×</button>
+          `;
+          othersDiv.appendChild(div);
+          this._attachEsOtherRemoveListeners();
+        });
+        this._attachEsOtherRemoveListeners();
       }
       if (ruleType === "AVOID_MARGIN") {
         // Six-directional margins; nothing to wire up.
@@ -2321,7 +2368,8 @@
           return null;
         case "EXPAND_SUBTRACT":
           if (!has(cfg.source)) return "needs a source structure (Expand & Subtract)";
-          if (!has(cfg.subtract)) return "needs a subtract structure (Expand & Subtract)";
+          if (!(cfg.others || []).some(has))
+            return "needs at least one other structure (Expand & Subtract)";
           return null;
         case "AVOID_MARGIN":
           if (!has(cfg.source)) return "needs a source structure (Avoid-with-Margin)";

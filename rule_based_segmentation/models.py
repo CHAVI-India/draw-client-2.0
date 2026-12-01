@@ -62,11 +62,11 @@ class PipelineRule(models.Model):
         ("BOOLEAN", "Boolean Expression"),
         ("INTENSITY", "Intensity Range"),
         ("MARGIN", "Margin"),
-        ("CROP", "Crop to Boundary"),
+        ("CROP", "Subtract a Structure after Expanding Others"),
         ("CLEANUP", "Cleanup / Refinement"),
         ("RING", "Ring / Shell"),
         ("OVERLAP", "Overlap"),
-        ("EXPAND_SUBTRACT", "Expand & Subtract"),
+        ("EXPAND_SUBTRACT", "Expand a Structure and Subtract from Others"),
         ("AVOID_MARGIN", "Avoid with Margin"),
         ("LATTICE_SPHERE", "Lattice Sphere (SFRT)"),
         ("LATTICE_RODS", "Lattice Rods (SFRT)"),
@@ -342,12 +342,12 @@ class MarginRuleConfig(models.Model):
 
 
 class CropRuleConfig(models.Model):
-    """Configuration for a crop-to-boundary rule.
+    """Configuration for a CROP rule: source − expand(others).
 
-    Semantics: expand (or contract) ``source`` by the six per-direction
-    margins (mm; negative contracts, 0 leaves a side unchanged), then crop the
-    expanded structure OUT of every ``CropBoundary`` ROI. Result is
-    ``expanded(source) − (boundary ∪ …)``. With all margins at 0 this is just
+    Semantics: expand (or contract) the ``CropBoundary`` "other" ROIs by the
+    six per-direction margins (mm; negative contracts, 0 leaves a side
+    unchanged), then subtract that union from the source. Result is
+    ``source − expand(boundaries ∪ …)``. With all margins at 0 this is just
     ``source minus the boundaries``.
     """
 
@@ -360,7 +360,8 @@ class CropRuleConfig(models.Model):
     source = models.CharField(max_length=256)
     # Six patient-anatomical directional margins (mm) in the DICOM coordinate
     # system: L/R, A/P, H(=superior)/F(=inferior). A negative value contracts
-    # that side. Applied to the source before the boundaries are cropped out.
+    # that side. Applied to the UNION of the boundary ("other") ROIs, which
+    # are then subtracted from the source.
     margin_l_mm = models.FloatField(null=True, blank=True)
     margin_r_mm = models.FloatField(null=True, blank=True)
     margin_a_mm = models.FloatField(null=True, blank=True)
@@ -510,7 +511,13 @@ class OverlapOther(models.Model):
 
 
 class ExpandSubtractRuleConfig(models.Model):
-    """Configuration for an EXPAND_SUBTRACT rule: expand(source, d) - subtract."""
+    """Configuration for an EXPAND_SUBTRACT rule: expand(source, d) - others.
+
+    ``others`` (see :class:`ExpandSubtractOther`) is the ordered set of ROIs
+    subtracted from the expanded source. The legacy single ``subtract`` field
+    is kept for backward compatibility with pre-existing rules and is used only
+    as a read-side fallback when no ``others`` rows exist.
+    """
 
     VARIANT_CHOICES = [
         ("UNIFORM", "Uniform"),
@@ -532,6 +539,8 @@ class ExpandSubtractRuleConfig(models.Model):
     # no longer editable in the UI).
     variant = models.CharField(max_length=20, choices=VARIANT_CHOICES)
     source = models.CharField(max_length=256)
+    # Legacy single subtract structure (pre-dates the multi-others design).
+    # Kept for backward compatibility; new rules use the ``others`` rows instead.
     subtract = models.CharField(max_length=256)
     distance_mm = models.FloatField(null=True, blank=True)
     distance_x_mm = models.FloatField(null=True, blank=True)
@@ -555,6 +564,30 @@ class ExpandSubtractRuleConfig(models.Model):
     distance_f_mm = models.FloatField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class ExpandSubtractOther(models.Model):
+    """One selected "other" structure for an EXPAND_SUBTRACT rule (ordered).
+
+    These are the ROIs subtracted from the expanded source (in order).
+    """
+
+    expand_subtract_rule = models.ForeignKey(
+        ExpandSubtractRuleConfig,
+        on_delete=models.CASCADE,
+        related_name="others",
+    )
+    other_roi = models.CharField(max_length=256)
+    order = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["order"]
+        unique_together = [("expand_subtract_rule", "order")]
+
+    def __str__(self):
+        return f"{self.order}: {self.other_roi}"
 
 
 class AvoidMarginRuleConfig(models.Model):

@@ -338,11 +338,14 @@ class SegmentationEngine:
                     f"'{rule.name}' needs a source structure (the source field is empty)."
                 )
             names.add(config.source)
-            if not config.subtract:
+            other_rois = [o.other_roi for o in config.others.all().order_by("order")]
+            if not other_rois and config.subtract:
+                other_rois = [config.subtract]
+            if not other_rois:
                 raise RuleEvaluationError(
-                    f"Expand & Subtract rule '{rule.name}' needs a subtract structure."
+                    f"Expand & Subtract rule '{rule.name}' needs at least one other structure."
                 )
-            names.add(config.subtract)
+            names.update(other_rois)
             return names
 
         if rt == "AVOID_MARGIN":
@@ -525,7 +528,12 @@ class SegmentationEngine:
         return not params.get(f"{prefix}_mm")
 
     def _evaluate_expand_subtract_rule(self, rule: PipelineRule) -> sitk.Image:
-        """Expand & Subtract: expand(source, distance) - subtract."""
+        """Expand & Subtract: expand(source, distance) − (others ∪ …).
+
+        The source is expanded by the six per-direction distances, then the
+        (union of) other structure(s) are subtracted from it. Falls back to the
+        legacy single ``subtract`` field when no ``others`` rows exist.
+        """
         config = rule.expand_subtract_config
         source_mask = self.available_masks[config.source]
         self._ensure_mask_not_empty(source_mask, config.source)
@@ -536,13 +544,23 @@ class SegmentationEngine:
                 "set (all direction distances are 0); the result would equal the "
                 "source structure. Set a per-direction distance."
             )
-        subtract_mask = self.available_masks[config.subtract]
-        if not np.any(sitk.GetArrayFromImage(subtract_mask)):
-            logger.warning(
-                f"Expand & Subtract rule '{rule.name}': subtract structure "
-                f"'{config.subtract}' is empty; nothing will be subtracted."
+        other_rois = [o.other_roi for o in config.others.all().order_by("order")]
+        if not other_rois and config.subtract:
+            other_rois = [config.subtract]
+        if not other_rois:
+            raise RuleEvaluationError(
+                f"Expand & Subtract rule '{rule.name}' needs at least one other structure."
             )
-        roles = {"source": source_mask, "subtract": subtract_mask}
+        others_masks = []
+        for roi in other_rois:
+            m = self.available_masks[roi]
+            if not np.any(sitk.GetArrayFromImage(m)):
+                logger.warning(
+                    f"Expand & Subtract rule '{rule.name}': other structure "
+                    f"'{roi}' is empty; it will have no effect."
+                )
+            others_masks.append(m)
+        roles = {"source": source_mask, "others": others_masks}
         return execute_operation("expand_subtract", roles, params)
 
     def _evaluate_avoid_margin_rule(self, rule: PipelineRule) -> sitk.Image:
@@ -655,11 +673,12 @@ class SegmentationEngine:
         return out
 
     def _evaluate_crop_rule(self, rule: PipelineRule) -> sitk.Image:
-        """Crop to Boundary: expand(source, margins) − (boundary ∪ …).
+        """Crop: source − expand(boundaries ∪ …).
 
-        The source is first expanded (or contracted) by the six per-direction
-        margins, then every boundary structure is cropped out (subtracted).
-        With all margins at 0 this is plain ``source − (boundaries)``.
+        The source is kept; the boundary ("other") structures are first
+        expanded (or contracted) by the six per-direction margins, then their
+        union is subtracted from the source. With all margins at 0 this is
+        plain ``source − (boundaries)``.
         """
         config = rule.crop_config
         source_mask = self.available_masks[config.source]

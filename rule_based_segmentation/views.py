@@ -30,6 +30,7 @@ from .models import (
     CropBoundary,
     CropRuleConfig,
     ExpandSubtractRuleConfig,
+    ExpandSubtractOther,
     IntensityRange,
     IntensityRuleConfig,
     LatticeRodsRuleConfig,
@@ -1052,7 +1053,7 @@ def _duplicate_rule(pipeline, rule):
             )
     elif rule.rule_type == "EXPAND_SUBTRACT":
         old_config = rule.expand_subtract_config
-        ExpandSubtractRuleConfig.objects.create(
+        new_config = ExpandSubtractRuleConfig.objects.create(
             pipeline_rule=rule,
             variant=old_config.variant,
             source=old_config.source,
@@ -1069,6 +1070,12 @@ def _duplicate_rule(pipeline, rule):
             distance_h_mm=old_config.distance_h_mm,
             distance_f_mm=old_config.distance_f_mm,
         )
+        for other in old_config.others.all():
+            ExpandSubtractOther.objects.create(
+                expand_subtract_rule=new_config,
+                other_roi=other.other_roi,
+                order=other.order,
+            )
     elif rule.rule_type == "AVOID_MARGIN":
         old_config = rule.avoid_margin_config
         AvoidMarginRuleConfig.objects.create(
@@ -1368,6 +1375,8 @@ def _collect_rule_structure_names(rule):
         if config:
             if config.source:
                 names.add(config.source)
+            for other in config.others.all():
+                names.add(other.other_roi)
             if config.subtract:
                 names.add(config.subtract)
     elif rule.rule_type == "AVOID_MARGIN":

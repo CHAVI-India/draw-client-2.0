@@ -381,23 +381,23 @@ OPERATIONS: Dict[str, OperationSpec] = {
     # ---- Boundary / crop -------------------------------------------------
     "crop_to_boundary": OperationSpec(
         id="crop_to_boundary",
-        name="Crop to Boundary",
+        name="Subtract a Structure after Expanding Others",
         description=(
-            "Expand (or contract) the source by a per-direction margin "
-            "(L/R, A/P, superior/inferior), then crop the expanded structure "
-            "OUT of every boundary structure. The result is the expanded "
-            "source with all boundary structures removed: "
-            "expanded(source) − (boundary ∪ …). Set the same value in every "
-            "direction for a uniform margin, 0 to leave a side unchanged, or a "
-            "negative value to contract that side. With all margins at 0 this "
-            "is just 'source minus the boundaries'."
+            "Keep the source, but first expand (or contract) the OTHER "
+            "structures by a per-direction margin (L/R, A/P, superior/inferior), "
+            "then subtract that union from the source. Result = source − "
+            "expand(others ∪ …). Set the same value in every direction for a "
+            "uniform margin, 0 to leave a side unchanged, or a negative value to "
+            "contract that side (a negative margin contracts the union of the "
+            "others). With all margins at 0 this is just 'source minus the "
+            "others'."
         ),
         category="boundary",
         icon="⊏",
         color="indigo",
         structure_roles=[
-            StructureRole("source", "Structure to crop"),
-            StructureRole("boundaries", "Crop-out structure(s)", kind="multiple"),
+            StructureRole("source", "Source structure (kept)"),
+            StructureRole("boundaries", "Others (expanded, then subtracted)", kind="multiple"),
         ],
         parameters=_directional_params("margin"),
         legacy_ids=["crop_to_boundary"],
@@ -431,18 +431,20 @@ OPERATIONS: Dict[str, OperationSpec] = {
     ),
     "expand_subtract": OperationSpec(
         id="expand_subtract",
-        name="Expand & Subtract",
+        name="Expand a Structure and Subtract from Others",
         description=(
             "Expand the source by a per-direction distance (L/R, A/P, "
-            "superior/inferior), then remove the subtract structure. Set the same "
-            "value in every direction for a uniform expansion; 0 leaves a side unchanged."
+            "superior/inferior), then remove the other structure(s) from the "
+            "expanded source. Result = expand(source) − (others ∪ …). Set the "
+            "same value in every direction for a uniform expansion, 0 to leave "
+            "a side unchanged, or a negative value to contract that side."
         ),
         category="composite",
         icon="⊖",
         color="amber",
         structure_roles=[
-            StructureRole("source", "Source structure"),
-            StructureRole("subtract", "Subtract structure"),
+            StructureRole("source", "Source structure (expanded, kept)"),
+            StructureRole("others", "Others (subtracted)", kind="multiple"),
         ],
         parameters=_directional_params("distance"),
     ),

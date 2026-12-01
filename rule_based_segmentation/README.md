@@ -117,12 +117,14 @@ chain — synthesis raises `LegacySynthesisError` if it has no predecessor.
 
 > **Note on `crop_to_boundary`:** the legacy op kept only the *overlap* of the
 > running result with each boundary (an intersection). The current RBS `CROP`
-> rule type has different semantics — it expands/contracts the source by a
-> per-direction margin and then **subtracts** the boundary structures
-> (result = `expanded(source) − (boundaries)`). So legacy `crop_to_boundary`
+> rule type ("Subtract a Structure after Expanding Others") has different
+> semantics — it expands/contracts the *other* structures by a per-direction
+> margin and then **subtracts** that union from the source
+> (result = `source − expand(boundaries)`). So legacy `crop_to_boundary`
 > chains are synthesized as a `BOOLEAN` INTERSECTION (not a `CROP` rule) to
-> preserve their original behaviour. Author new expand-and-crop-out workflows
-> with the `CROP` rule type directly.
+> preserve their original behaviour. Author new expand-and-subtract workflows
+> with the `CROP` rule type (or the `EXPAND_SUBTRACT` "Expand a Structure and
+> Subtract from Others" type, which expands the *source* instead).
 
 ## Lattice (SFRT) rule types
 

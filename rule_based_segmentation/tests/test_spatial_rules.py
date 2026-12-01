@@ -159,7 +159,7 @@ class ExpandSubtractRuleTests(SpatialRulesBase):
                     "config": {
                         "variant": "UNIFORM",
                         "source": "Box",
-                        "subtract": "Box2",
+                        "others": ["Box2"],
                         "distance_mm": 1.0,
                         "kernel_type": "ball",
                     },

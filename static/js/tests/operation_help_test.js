@@ -64,7 +64,7 @@ const titles = [...cards].map((c) => (c.querySelector("div.font-medium") || {}).
 // Distinctive, dash-free substrings that must each appear in some card title.
 const expectedSubstrings = [
   "Union (OR)", "Intersection (AND)", "Subtract (AND NOT)", "Exclusive OR (XOR)",
-  "Crop to Boundary", "Ring / Shell", "Expand & Subtract",
+  "Subtract a Structure after Expanding Others", "Ring / Shell", "Expand a Structure and Subtract from Others",
   "Avoid with Margin", "Intensity Range",
   "Smooth Surface", "Gaussian Smooth", "Fill Holes",
   "Remove Small Components", "Keep Largest Component",

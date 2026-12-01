@@ -341,13 +341,15 @@ class CompositeEngineRegressionTests(TestCase):
         self.assertLessEqual(self._vox(out), self._vox(source))
         self.assertEqual(int(np.count_nonzero(self._arr(out) & self._arr(boundary))), 0)
 
-    def test_crop_to_boundary_expands_source_before_cropping(self):
-        """Per-direction margins grow the source before the crop-out runs."""
+    def test_crop_to_boundary_expands_boundary_before_cropping(self):
+        """Per-direction margins grow the BOUNDARY before the crop-out runs."""
         from ..models import CropRuleConfig, CropBoundary
 
         source = create_box_mask((20, 20, 20), (4, 4, 4), (16, 16, 16))
-        # Disjoint corner box: [0:2] does not touch the grown source [2:18].
-        boundary = create_box_mask((20, 20, 20), (0, 0, 0), (2, 2, 2))
+        # A small box strictly inside the source; growing it by +2 mm eats
+        # into the source, so the result must be strictly smaller than the
+        # plain source − boundary.
+        boundary = create_box_mask((20, 20, 20), (8, 8, 8), (10, 10, 10))
         rule = self._make_rule("CROP", "out")
         crop = CropRuleConfig.objects.create(
             pipeline_rule=rule, source="source",
@@ -356,11 +358,9 @@ class CompositeEngineRegressionTests(TestCase):
         )
         CropBoundary.objects.create(crop_rule=crop, boundary_roi="boundary", order=1)
         out = self._engine({"source": source, "boundary": boundary})._evaluate_crop_rule(rule)
-        # With no margins at all the result would be the untouched source;
-        # with the +2 mm margins it must be strictly larger (and disjoint
-        # from the boundary, which never overlaps the grown source).
-        self.assertGreater(self._vox(out), self._vox(source))
-        self.assertEqual(int(np.count_nonzero(self._arr(out) & self._arr(boundary))), 0)
+        plain = sitk.And(source, sitk.Not(boundary))
+        self.assertLess(self._vox(out), self._vox(plain))
+        self.assertLess(self._vox(out), self._vox(source))
 
     # ---- Ring / Shell -----------------------------------------------------
     def test_ring_legacy_uniform_is_shell(self):

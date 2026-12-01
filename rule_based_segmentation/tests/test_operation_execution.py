@@ -166,7 +166,7 @@ class SdfMarginTests(TestCase):
         sub = self._image(self._box(0, 2, 0, 2, 0, 2), spacing=(1.0, 1.0, 2.5))
         out = execute_operation(
             "expand_subtract",
-            {"source": src, "subtract": sub},
+            {"source": src, "others": [sub]},
             {f"distance_{k}_mm": 2.5 for k in "lraphf"},
         )
         zs = np.argwhere(sitk.GetArrayFromImage(out)).reshape(-1, 3)[:, 0]
@@ -287,7 +287,7 @@ class OperationExecutionTests(TestCase):
 
     # ---- Boundary / composite -------------------------------------------
     def test_crop_to_boundary_crops_boundaries_out(self):
-        # New semantics: expanded(source) − boundaries. With no margins this is
+        # New semantics: source − expand(boundaries). With no margins this is
         # plain A − B: 216 − 8 (overlap) = 208 (NOT the 8-voxel intersection).
         result = execute_operation("crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, {})
         self.assertEqual(_vox(result), 208)
@@ -299,12 +299,13 @@ class OperationExecutionTests(TestCase):
         )
         self.assertEqual(_vox(result), 208)
 
-    def test_crop_to_boundary_expands_source_before_cropping(self):
-        # Contract: crop(A, B, margins) == margin(A, margins) − B. The margin
-        # op itself (true-3D SDF growth) is covered by SdfMarginTests.
+    def test_crop_to_boundary_expands_boundary_before_cropping(self):
+        # New semantics: crop(A, B, margins) == A − margin(B, margins). The
+        # boundary B is grown by the per-direction margins, then subtracted
+        # from A. (The margin op itself is covered by SdfMarginTests.)
         params = {f"margin_{k}_mm": 2.0 for k in "lraphf"}
-        grown = execute_operation("margin", {"source": self.A}, params)
-        expected = sitk.And(grown, sitk.Not(self.B))
+        grown_B = execute_operation("margin", {"source": self.B}, params)
+        expected = sitk.And(self.A, sitk.Not(grown_B))
         result = execute_operation(
             "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
         )
@@ -312,8 +313,8 @@ class OperationExecutionTests(TestCase):
             np.array_equal(sitk.GetArrayFromImage(result),
                            sitk.GetArrayFromImage(expected))
         )
-        # The expansion must have grown the crop-out result beyond A − B.
-        self.assertGreater(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
+        # Growing the boundary removes MORE of A than the plain A − B.
+        self.assertLess(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
         self.assertEqual(_vox(sitk.And(result, self.B)), 0)
 
     def test_crop_to_boundary_zero_margin_is_plain_subtract(self):
@@ -331,12 +332,12 @@ class OperationExecutionTests(TestCase):
             )
         )
 
-    def test_crop_to_boundary_negative_margin_contracts_before_cropping(self):
-        # Contract: crop(A, B, negative margins) == contract(A, margins) − B.
-        # Uniform -1.0 in all six directions -> true-3D SDF shrink.
+    def test_crop_to_boundary_negative_margin_contracts_boundary(self):
+        # New semantics: crop(A, B, negative margins) == A − contract(B, margins).
+        # Uniform -1.0 in all six directions -> true-3D SDF shrink of B.
         params = {f"margin_{k}_mm": -1.0 for k in "lraphf"}
-        shrunk = execute_operation("margin", {"source": self.A}, params)
-        expected = sitk.And(shrunk, sitk.Not(self.B))
+        shrunk_B = execute_operation("margin", {"source": self.B}, params)
+        expected = sitk.And(self.A, sitk.Not(shrunk_B))
         result = execute_operation(
             "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
         )
@@ -344,17 +345,19 @@ class OperationExecutionTests(TestCase):
             np.array_equal(sitk.GetArrayFromImage(result),
                            sitk.GetArrayFromImage(expected))
         )
-        # The contraction must shrink the crop-out result below A − B.
-        self.assertLess(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
-        self.assertEqual(_vox(sitk.And(result, self.B)), 0)
+        # Contracting the boundary removes LESS of A than the plain A − B.
+        self.assertGreater(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
+        self.assertEqual(_vox(sitk.And(result, shrunk_B)), 0)
 
     def test_crop_to_boundary_mixed_negative_margin_uses_per_axis(self):
-        # Only the Left side contracted (a genuinely mixed set of directions):
-        # per-axis erosion of that side, then subtract B.
+        # A genuinely mixed set of directions (only Left contracted) must be
+        # applied to the BOUNDARY via the per-axis path (not the uniform SDF
+        # path): crop(A, B, mixed) == A − directional_margin(B, mixed).
         params = {f"margin_{k}_mm": 0.0 for k in "lraphf"}
         params["margin_l_mm"] = -2.0
-        eroded = execute_operation("margin", {"source": self.A}, params)
-        expected = sitk.And(eroded, sitk.Not(self.B))
+        eroded_B = execute_operation("margin", {"source": self.B}, params)
+        self.assertLess(_vox(eroded_B), _vox(self.B))  # the boundary did shrink
+        expected = sitk.And(self.A, sitk.Not(eroded_B))
         result = execute_operation(
             "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
         )
@@ -362,7 +365,6 @@ class OperationExecutionTests(TestCase):
             np.array_equal(sitk.GetArrayFromImage(result),
                            sitk.GetArrayFromImage(expected))
         )
-        self.assertLess(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
 
     def test_ring_shell(self):
         result = execute_operation(
@@ -381,7 +383,7 @@ class OperationExecutionTests(TestCase):
     def test_expand_subtract(self):
         result = execute_operation(
             "expand_subtract",
-            {"source": self.A, "subtract": self.B},
+            {"source": self.A, "others": [self.B]},
             {"variant": "UNIFORM", "distance_mm": 5.0, "kernel_type": "ball"},
         )
         self.assertGreater(_vox(result), 0)
@@ -577,7 +579,7 @@ class DirectionalCompositeTests(TestCase):
         # A grown 1 mm toward +x (L) now spans x=2..8, so it overlaps B over
         # x=6..8 (3) * y=6..7 (2) * z=6..7 (2) = 12 voxels: 252 - 12 = 240.
         r = execute_operation(
-            "expand_subtract", {"source": self.A, "subtract": self.B}, {"distance_l_mm": 1.0}
+            "expand_subtract", {"source": self.A, "others": [self.B]}, {"distance_l_mm": 1.0}
         )
         self.assertEqual(_vox(r), 216 + 6 * 6 - 12)
 

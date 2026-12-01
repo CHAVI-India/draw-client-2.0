@@ -226,8 +226,8 @@ def expected_margin(array_zyx: np.ndarray, margin_mm: float, spacing) -> np.ndar
 
 
 def expected_crop(array_zyx: np.ndarray, *boundaries) -> np.ndarray:
-    """Ground-truth for crop-to-boundary: the source minus the union of every
-    boundary (the expand-then-crop-out op with all margins at 0)."""
+    """Ground-truth for the CROP op (source − expand(boundaries)) with all
+    margins at 0: the source minus the union of every boundary."""
     result = np.asarray(array_zyx).astype(bool)
     for b in boundaries:
         result = result & ~np.asarray(b).astype(bool)
