@@ -316,6 +316,54 @@ class OperationExecutionTests(TestCase):
         self.assertGreater(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
         self.assertEqual(_vox(sitk.And(result, self.B)), 0)
 
+    def test_crop_to_boundary_zero_margin_is_plain_subtract(self):
+        # The all-zero six-key params the engine always sends must be a no-op
+        # expansion: result == A − B exactly (same as the empty-params case).
+        params = {f"margin_{k}_mm": 0.0 for k in "lraphf"}
+        result = execute_operation(
+            "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
+        )
+        self.assertEqual(_vox(result), 208)
+        self.assertTrue(
+            np.array_equal(
+                sitk.GetArrayFromImage(result),
+                sitk.GetArrayFromImage(sitk.And(self.A, sitk.Not(self.B))),
+            )
+        )
+
+    def test_crop_to_boundary_negative_margin_contracts_before_cropping(self):
+        # Contract: crop(A, B, negative margins) == contract(A, margins) − B.
+        # Uniform -1.0 in all six directions -> true-3D SDF shrink.
+        params = {f"margin_{k}_mm": -1.0 for k in "lraphf"}
+        shrunk = execute_operation("margin", {"source": self.A}, params)
+        expected = sitk.And(shrunk, sitk.Not(self.B))
+        result = execute_operation(
+            "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
+        )
+        self.assertTrue(
+            np.array_equal(sitk.GetArrayFromImage(result),
+                           sitk.GetArrayFromImage(expected))
+        )
+        # The contraction must shrink the crop-out result below A − B.
+        self.assertLess(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
+        self.assertEqual(_vox(sitk.And(result, self.B)), 0)
+
+    def test_crop_to_boundary_mixed_negative_margin_uses_per_axis(self):
+        # Only the Left side contracted (a genuinely mixed set of directions):
+        # per-axis erosion of that side, then subtract B.
+        params = {f"margin_{k}_mm": 0.0 for k in "lraphf"}
+        params["margin_l_mm"] = -2.0
+        eroded = execute_operation("margin", {"source": self.A}, params)
+        expected = sitk.And(eroded, sitk.Not(self.B))
+        result = execute_operation(
+            "crop_to_boundary", {"source": self.A, "boundaries": [self.B]}, params
+        )
+        self.assertTrue(
+            np.array_equal(sitk.GetArrayFromImage(result),
+                           sitk.GetArrayFromImage(expected))
+        )
+        self.assertLess(_vox(result), _vox(sitk.And(self.A, sitk.Not(self.B))))
+
     def test_ring_shell(self):
         result = execute_operation(
             "ring", {"source": self.A}, {"variant": "UNIFORM", "thickness_mm": 2.0, "kernel_type": "ball"}
