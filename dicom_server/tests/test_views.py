@@ -113,8 +113,6 @@ class ConfigurationViewTestCase(TestCase):
             'enable_c_move': False,
             'enable_c_get': False,
             'require_calling_ae_validation': False,
-            'require_ip_validation': False,
-            'allowed_ip_addresses': '',
             'support_implicit_vr_little_endian': True,
             'support_explicit_vr_little_endian': True,
             'support_explicit_vr_big_endian': False,

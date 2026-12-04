@@ -56,7 +56,7 @@ def handle_c_get(service, event):
                 study_instance_uid=getattr(query_ds, 'StudyInstanceUID', None),
                 series_instance_uid=getattr(query_ds, 'SeriesInstanceUID', None)
             )
-            # First yield must be number of sub-operations (0 for no matches)
+            # First yield is the number of sub-operations (0 for no matches)
             yield 0
             return
         
@@ -64,83 +64,74 @@ def handle_c_get(service, event):
         num_sub_operations = len(matches)
         yield num_sub_operations
         
-        # Send files back to requestor
-        success_count = 0
-        failure_count = 0
-        warning_count = 0
+        # Send files back to requestor. pynetdicom performs and tracks each
+        # C-STORE sub-operation itself — the handler only supplies the
+        # datasets, and every declared sub-operation must receive exactly one
+        # (status, dataset) yield so the framework's counters stay honest.
+        sent_count = 0
+        failed_count = 0
         
         for file_path in matches:
             try:
                 # Read the DICOM file
                 ds = dcmread(file_path)
-                
-                # Check if the requestor accepts this SOP Class and Transfer Syntax
-                # Get the accepted presentation contexts from the association
-                sop_class_uid = ds.SOPClassUID
-                current_transfer_syntax = ds.file_meta.TransferSyntaxUID if hasattr(ds, 'file_meta') else None
-                
-                # Find an accepted presentation context for this SOP Class
-                accepted_contexts = [cx for cx in event.assoc.accepted_contexts 
-                                   if cx.abstract_syntax == sop_class_uid]
-                
-                if not accepted_contexts:
-                    logger.warning(f"No accepted context for SOP Class {sop_class_uid}, skipping file")
-                    failure_count += 1
-                    continue
-                
-                # Get the first accepted transfer syntax for this SOP Class
-                accepted_transfer_syntax = accepted_contexts[0].transfer_syntax[0]
-                
-                # If the file's transfer syntax doesn't match, convert it
-                if current_transfer_syntax and current_transfer_syntax != accepted_transfer_syntax:
-                    logger.debug(f"Converting from {current_transfer_syntax} to {accepted_transfer_syntax}")
-                    # Check if the dataset is compressed and needs decompression
-                    try:
-                        # Only decompress if the current transfer syntax is compressed
-                        compressed_syntaxes = [
-                            '1.2.840.10008.1.2.4.50',  # JPEG Baseline
-                            '1.2.840.10008.1.2.4.51',  # JPEG Extended
-                            '1.2.840.10008.1.2.4.57',  # JPEG Lossless
-                            '1.2.840.10008.1.2.4.70',  # JPEG Lossless SV1
-                            '1.2.840.10008.1.2.4.90',  # JPEG 2000 Lossless
-                            '1.2.840.10008.1.2.4.91',  # JPEG 2000
-                            '1.2.840.10008.1.2.5',     # RLE Lossless
-                        ]
-                        if current_transfer_syntax in compressed_syntaxes:
-                            ds.decompress()
-                            logger.debug(f"Decompressed dataset from {current_transfer_syntax}")
-                    except Exception as e:
-                        logger.debug(f"Decompression not needed or failed: {str(e)}")
-                    
-                    # Update the transfer syntax in file_meta
-                    if hasattr(ds, 'file_meta'):
-                        ds.file_meta.TransferSyntaxUID = accepted_transfer_syntax
-                
-                # Send the dataset back to the requestor
-                # The pynetdicom framework handles the C-STORE sub-operation
-                status = yield (0xFF00, ds)  # Pending with dataset
-                
-                if status and hasattr(status, 'Status'):
-                    if status.Status == 0x0000:  # Success
-                        success_count += 1
-                    elif status.Status in [0xB000, 0xB007, 0xB006]:  # Warning
-                        warning_count += 1
-                    else:  # Failure
-                        failure_count += 1
-                        logger.warning(f"C-STORE failed with status: {status.Status:#06x}")
-                else:
-                    success_count += 1
-                    
             except Exception as e:
-                logger.error(f"Error sending file {mask_sensitive_data(file_path, 'file_path')}: {str(e)}")
-                failure_count += 1
-                # Yield failure status
-                identifier = Dataset()
-                identifier.QueryRetrieveLevel = query_level
-                yield (0xC000, identifier)
-        
+                logger.error(f"Error reading file {mask_sensitive_data(file_path, 'file_path')}: {str(e)}")
+                failed_count += 1
+                # Yield a failure status for this sub-operation
+                yield (0xC000, None)  # Error: cannot understand/transfer
+                continue
+                
+            # Check if the requestor accepts this SOP Class and Transfer Syntax
+            # Get the accepted presentation contexts from the association
+            sop_class_uid = ds.SOPClassUID
+            current_transfer_syntax = ds.file_meta.TransferSyntaxUID if hasattr(ds, 'file_meta') else None
+            
+            # Find an accepted presentation context for this SOP Class
+            accepted_contexts = [cx for cx in event.assoc.accepted_contexts 
+                               if cx.abstract_syntax == sop_class_uid]
+            
+            if not accepted_contexts:
+                logger.warning(f"No accepted context for SOP Class {sop_class_uid}, failing sub-operation for file {mask_sensitive_data(file_path, 'file_path')}")
+                failed_count += 1
+                yield (0xC000, None)  # Error: cannot transfer in this association
+                continue
+            
+            # Get the first accepted transfer syntax for this SOP Class
+            accepted_transfer_syntax = accepted_contexts[0].transfer_syntax[0]
+            
+            # If the file's transfer syntax doesn't match, convert it
+            if current_transfer_syntax and current_transfer_syntax != accepted_transfer_syntax:
+                logger.debug(f"Converting from {current_transfer_syntax} to {accepted_transfer_syntax}")
+                # Check if the dataset is compressed and needs decompression
+                try:
+                    # Only decompress if the current transfer syntax is compressed
+                    compressed_syntaxes = [
+                        '1.2.840.10008.1.2.4.50',  # JPEG Baseline
+                        '1.2.840.10008.1.2.4.51',  # JPEG Extended
+                        '1.2.840.10008.1.2.4.57',  # JPEG Lossless
+                        '1.2.840.10008.1.2.4.70',  # JPEG Lossless SV1
+                        '1.2.840.10008.1.2.4.90',  # JPEG 2000 Lossless
+                        '1.2.840.10008.1.2.4.91',  # JPEG 2000
+                        '1.2.840.10008.1.2.5',     # RLE Lossless
+                    ]
+                    if current_transfer_syntax in compressed_syntaxes:
+                        ds.decompress()
+                        logger.debug(f"Decompressed dataset from {current_transfer_syntax}")
+                except Exception as e:
+                    logger.debug(f"Decompression not needed or failed: {str(e)}")
+                
+                # Update the transfer syntax in file_meta
+                if hasattr(ds, 'file_meta'):
+                    ds.file_meta.TransferSyntaxUID = accepted_transfer_syntax
+            
+            # Send the dataset back to the requestor — the pynetdicom
+            # framework handles the C-STORE sub-operation and its result.
+            yield (0xFF00, ds)  # Pending with dataset
+            sent_count += 1
+            
         # Log the transaction
-        final_status = 'SUCCESS' if failure_count == 0 else 'FAILURE'
+        final_status = 'SUCCESS' if failed_count == 0 else 'FAILURE'
         service._log_transaction(
             'C-GET',
             final_status,
@@ -150,7 +141,7 @@ def handle_c_get(service, event):
             series_instance_uid=getattr(query_ds, 'SeriesInstanceUID', None)
         )
         
-        logger.info(f"C-GET completed: {success_count} success, {failure_count} failures, {warning_count} warnings")
+        logger.info(f"C-GET completed: {sent_count} sent, {failed_count} failed")
         
         # Final success status
         yield (0x0000, None)

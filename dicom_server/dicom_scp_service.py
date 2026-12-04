@@ -402,7 +402,6 @@ class DicomSCPService:
     def _validate_calling_ae(self, calling_ae_title):
         """
         Validate calling AE title against allowed list using unified RemoteDicomNode model.
-Can
         """
         if not self.config.require_calling_ae_validation:
             return True
@@ -451,25 +450,6 @@ Can
         except Exception as e:
             logger.error(f"Error validating calling AE: {str(e)}")
             return False
-    
-    def _validate_remote_ip(self, remote_ip):
-        """
-        Validate remote IP address against allowed list.
-        """
-        if not self.config.require_ip_validation:
-            return True
-        
-        if not self.config.allowed_ip_addresses:
-            return True
-        
-        allowed_ips = [ip.strip() for ip in self.config.allowed_ip_addresses.split(',')]
-        
-        # Simple IP matching (can be enhanced with CIDR support)
-        for allowed_ip in allowed_ips:
-            if allowed_ip in remote_ip or remote_ip.startswith(allowed_ip.split('/')[0]):
-                return True
-        
-        return False
     
     def _log_transaction(self, transaction_type, status, event, **kwargs):
         """
@@ -556,19 +536,6 @@ Can
             event.assoc.acse.send_reject(0x01, 0x01, 0x03)
             return
         
-        # Validate remote IP
-        if not self._validate_remote_ip(remote_ip):
-            logger.warning(f"Association rejected: Remote IP '{remote_ip}' not authorized")
-            self._log_transaction(
-                'ASSOCIATION',
-                'REJECTED',
-                event,
-                error_message=f"Remote IP '{remote_ip}' not authorized"
-            )
-            # Send proper rejection (result=1: rejected-permanent, source=1: service-user, reason=7: application-context-name-not-supported)
-            event.assoc.acse.send_reject(0x01, 0x01, 0x07)
-            return
-        
         logger.debug(f"Association validation passed for {calling_ae} ({remote_ip})")
     
     def _handle_association_accepted(self, event):
@@ -613,7 +580,8 @@ Can
     
     def _handle_association_aborted(self, event):
         """Handle association aborted event."""
-        logger.warning(f"Association aborted from {event.assoc.requestor.ae_title}")
+        calling_ae = event.assoc.requestor.ae_title
+        logger.warning(f"Association aborted from {calling_ae}")
         
         self._log_transaction(
             'ASSOCIATION',
@@ -623,6 +591,16 @@ Can
         
         self.service_status.total_errors += 1
         self.service_status.save()
+        
+        # Finalize any pending series for this AE Title (same as on release):
+        # an abort (network blip, power loss mid-push) is exactly when the
+        # last series would otherwise be silently dropped from the processing
+        # chain, since the series-change trigger never fires for it.
+        from .handlers.c_store_handler import finalize_series_for_ae_title
+        result = finalize_series_for_ae_title(calling_ae)
+        
+        if result.get('triggered_series'):
+            logger.info(f"Finalized series on association abort: {result['triggered_series']['series_uid'][:8]}...")
     
     def _handle_c_echo(self, event):
         """

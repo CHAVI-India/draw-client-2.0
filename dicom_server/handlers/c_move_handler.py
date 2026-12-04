@@ -24,6 +24,17 @@ def handle_c_move(service, event):
     
     C-MOVE retrieves files from this SCP and sends them to a third-party destination.
     The destination AE must be configured and reachable.
+
+    pynetdicom C-MOVE handler contract (verified against pynetdicom 3.0.4
+    service_class._process_c_move_rq and the bundled qrscp reference handler):
+      * first yield must be the move destination: (host, port), (host, port, kwargs)
+        or (None, None) — pynetdicom then responds 0xA801 itself.
+      * second yield is the number of sub-operations; pynetdicom responds 0x0000
+        with zero counters when it is 0 (it never opens the destination
+        association in that case).
+      * subsequent yields are (status, dataset) sub-operation pairs; a failed
+        sub-operation must still be yielded (e.g. 0xC521) so the framework's
+        counters stay honest.
     
     Args:
         service: DicomSCPService instance
@@ -43,15 +54,26 @@ def handle_c_move(service, event):
     # Get the destination AE title (where to send the files)
     move_destination = event.move_destination
     
-    if not move_destination:
-        logger.error("C-MOVE rejected: No destination AE specified")
+    # Resolve the destination configuration FIRST (per the reference handler):
+    # an unknown/missing move destination is answered 0xA801 by pynetdicom
+    # itself once we yield (None, None).
+    dest_config = None
+    if move_destination:
+        dest_config = _get_destination_config(service, move_destination)
+    
+    if not dest_config:
+        reason = "No destination AE specified" if not move_destination \
+            else f"Destination AE '{move_destination}' not configured"
+        logger.error(f"C-MOVE rejected: {reason}")
         service._log_transaction(
             'C-MOVE',
             'REJECTED',
             event,
-            error_message="No destination AE specified"
+            error_message=reason
         )
-        yield (0xA801, None)  # Refused: Move Destination unknown
+        # First yield (None, None) -> pynetdicom responds 0xA801
+        # (Refused: Move Destination unknown) itself.
+        yield (None, None)
         return
     
     try:
@@ -63,7 +85,24 @@ def handle_c_move(service, event):
         # Search for matching DICOM files
         matches = _search_dicom_storage(service, query_ds, query_level)
         
-        if not matches:
+        # First yield must be the destination — even when there is nothing to
+        # move (pynetdicom responds 0x0000 with zero counters for a sub-op
+        # count of 0 and never opens the destination association).
+        # Use StoragePresentationContexts (not All) to stay under the 128
+        # context limit for the outbound association.
+        from pynetdicom import StoragePresentationContexts
+        
+        # pynetdicom caps sub-operations at 65535 (US field) and responds
+        # 0xC516 if the count exceeds it — clamp defensively.
+        num_sub_operations = min(len(matches), 65535)
+        if len(matches) > 65535:
+            logger.warning(
+                f"C-MOVE: {len(matches)} matches exceed the 65535 sub-operation "
+                f"limit; capping the transfer"
+            )
+        matches = matches[:num_sub_operations]
+        
+        if num_sub_operations == 0:
             logger.info("C-MOVE: No matches found")
             service._log_transaction(
                 'C-MOVE',
@@ -73,61 +112,47 @@ def handle_c_move(service, event):
                 study_instance_uid=getattr(query_ds, 'StudyInstanceUID', None),
                 series_instance_uid=getattr(query_ds, 'SeriesInstanceUID', None)
             )
-            # First yield must be number of sub-operations (0 for no matches)
+            yield (dest_config['host'], dest_config['port'], {
+                'contexts': StoragePresentationContexts,
+                'ae_title': dest_config['ae_title']
+            })
             yield 0
             return
-        
-        # Get destination AE configuration
-        dest_config = _get_destination_config(service, move_destination)
-        
-        if not dest_config:
-            logger.error(f"C-MOVE rejected: Destination AE '{move_destination}' not configured")
-            service._log_transaction(
-                'C-MOVE',
-                'REJECTED',
-                event,
-                error_message=f"Destination AE '{move_destination}' not configured"
-            )
-            yield 0xA801  # Refused: Move Destination unknown
-            return
-        
-        # First yield: destination address, port, and kwargs with presentation contexts
-        # pynetdicom will create the association itself, so we need to provide contexts
-        # Use StoragePresentationContexts (not All) to stay under 128 context limit
-        from pynetdicom import StoragePresentationContexts
         
         logger.info(f"Yielding destination: {dest_config['host']}:{dest_config['port']} (AE: {dest_config['ae_title']})")
         logger.info(f"Our AE Title for C-STORE: {service.config.ae_title}")
         
+        # First yield: destination address, port, and kwargs for the outbound
+        # association (pynetdicom creates the association itself)
         yield (dest_config['host'], dest_config['port'], {
             'contexts': StoragePresentationContexts,
             'ae_title': dest_config['ae_title']  # Called AE title (destination)
         })
         
         # Second yield: number of sub-operations (total files to send)
-        num_sub_operations = len(matches)
         yield num_sub_operations
         
-        # Yield datasets for pynetdicom to send via C-STORE
+        # Yield (status, dataset) pairs for pynetdicom to send via C-STORE
         success_count = 0
         failure_count = 0
-        warning_count = 0
         
         for file_path in matches:
             try:
-                # Read the DICOM file and yield it for pynetdicom to send
+                # Read the DICOM file; pynetdicom sends it via C-STORE
                 ds = dcmread(file_path)
-                
-                # Yield the dataset - pynetdicom will send it via C-STORE
-                # For C-MOVE, we just yield the dataset and pynetdicom handles the rest
-                yield (0xFF00, ds)  # Pending with dataset
-                
-                # Count as success - pynetdicom will handle actual status tracking
-                success_count += 1
-                    
             except Exception as e:
+                # The sub-operation must still be yielded as FAILED so the
+                # framework's remaining/failed counters stay accurate (a bare
+                # `continue` would make the final response under-report).
                 logger.error(f"Error reading file {mask_sensitive_data(file_path, 'file_path')}: {str(e)}")
                 failure_count += 1
+                yield (0xC521, None)  # Error: cannot transfer this instance
+                continue
+            
+            # Yield the dataset - pynetdicom will send it via C-STORE and
+            # track the actual sub-operation result itself.
+            yield (0xFF00, ds)  # Pending with dataset
+            success_count += 1
         
         # Log the transaction
         final_status = 'SUCCESS' if failure_count == 0 else 'FAILURE'
@@ -140,7 +165,7 @@ def handle_c_move(service, event):
             series_instance_uid=getattr(query_ds, 'SeriesInstanceUID', None)
         )
         
-        logger.info(f"C-MOVE completed: {success_count} success, {failure_count} failures, {warning_count} warnings")
+        logger.info(f"C-MOVE completed: {success_count} success, {failure_count} failures")
         
     except Exception as e:
         logger.error(f"C-MOVE failed: {str(e)}")
@@ -152,7 +177,9 @@ def handle_c_move(service, event):
         )
         service.service_status.total_errors += 1
         service.service_status.save()
-        yield (0xC000, None)  # Error: Cannot understand
+        # A failure at this point means a sub-operation that was declared but
+        # not transferred; pynetdicom counts it in the final response.
+        yield (0xC511, None)  # Error: handler exception
 
 
 def _search_dicom_storage(service, query_ds, query_level):

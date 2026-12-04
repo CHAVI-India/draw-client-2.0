@@ -364,9 +364,12 @@ class DicomQueryRetrieveService:
             # association. Reconcile the job against what was actually stored.
             stored = _count_stored_instances_for_study(study_uid, since=job.started_at)
 
-            # Final C-MOVE status indicates the move destination was
-            # unreachable / all sub-operations failed, etc.
-            if final_status is not None and final_status.Status >= 0x0100:
+            # A fatal final C-MOVE status means the remote refused/errored the
+            # whole operation (destination unreachable, all sub-operations
+            # failed, ...). Warnings (0xBxxx, e.g. some sub-ops failed) and
+            # cancels (0xFE00) are NOT fatal - let reconciliation below decide
+            # completed vs partial vs failed from what actually arrived.
+            if _is_fatal_final_status(final_status):
                 reason = getattr(final_status, 'FailureReason', None)
                 detail = f" (failure reason 0x{reason:04X})" if reason is not None else ""
                 job.mark_failed(
@@ -380,10 +383,11 @@ class DicomQueryRetrieveService:
                 # Reconciliation unavailable - fall back to protocol counters.
                 job.mark_completed()
             elif stored == 0:
-                # Protocol completed but nothing arrived - the inbound C-STORE
-                # leg failed (destination unreachable, AE not authorized, ...).
+                # Protocol finished but nothing arrived - the inbound C-STORE
+                # leg failed (destination unreachable, AE not authorized, ...
+                # or the remote cancelled/warned before sending anything).
                 job.mark_failed(
-                    "C-MOVE reported success but no instances were stored. "
+                    "C-MOVE finished but no instances were stored. "
                     "Check that the remote node can reach this server's DICOM "
                     "port and that its AE title is allowed for incoming "
                     "connections (move destination: "
@@ -506,10 +510,12 @@ class DicomQueryRetrieveService:
                 raise Exception("Failed to establish association")
             
             # C-GET sub-operations are C-STOREs on this same association, so
-            # reconcile against what actually reached the database.
+            # reconcile against what actually reached the database. Warnings
+            # (0xBxxx) and cancels (0xFE00) are not fatal - see
+            # _is_fatal_final_status.
             stored = _count_stored_instances_for_study(study_uid, since=job.started_at)
             
-            if final_status is not None and final_status.Status >= 0x0100:
+            if _is_fatal_final_status(final_status):
                 reason = getattr(final_status, 'FailureReason', None)
                 detail = f" (failure reason 0x{reason:04X})" if reason is not None else ""
                 job.mark_failed(
@@ -523,7 +529,7 @@ class DicomQueryRetrieveService:
                 job.mark_completed()
             elif stored == 0:
                 job.mark_failed(
-                    "C-GET reported success but no instances were stored."
+                    "C-GET finished but no instances were stored."
                 )
             else:
                 job.mark_completed(completed=stored, total=stored)
@@ -664,6 +670,27 @@ class DicomQueryRetrieveService:
             return StudyRootQueryRetrieveInformationModelGet
         else:
             return StudyRootQueryRetrieveInformationModelGet
+
+
+def _is_fatal_final_status(final_status):
+    """Whether a final C-MOVE/C-GET status means the remote refused/errored the
+    whole operation.
+
+    Only true failure codes (0x01xx-0xA9xx, 0xCxxx) are fatal. The
+    legitimate *final* statuses that are NOT treated as rejection:
+      * 0x0000 - success (handled by the caller before reconciliation)
+      * 0xBxxx - warning, e.g. 0xB000/0xB001 "sub-operations complete, one or
+        more failed" (partial success) or 0xB007 "sub-op count error"
+      * 0xFE00 - cancelled
+    Those flow on to the stored-instance reconciliation, which decides
+    completed vs partial vs failed based on what actually arrived.
+    """
+    if final_status is None:
+        return False
+    s = getattr(final_status, 'Status', None)
+    if s is None:
+        return False
+    return (0x0100 <= s < 0xB000) or (0xC000 <= s < 0xF000)
 
 
 def _count_stored_instances_for_study(study_uid, since=None):

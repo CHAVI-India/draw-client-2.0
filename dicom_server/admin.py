@@ -31,7 +31,7 @@ class DicomServerConfigAdmin(admin.ModelAdmin):
             'description': 'Storage path is automatically set from System Configuration.'
         }),
         ('Security & Access Control', {
-            'fields': ('require_calling_ae_validation', 'require_ip_validation', 'allowed_ip_addresses')
+            'fields': ('require_calling_ae_validation',)
         }),
         ('Supported SOP Classes', {
             'fields': ('support_ct_image_storage', 'support_mr_image_storage', 

@@ -4,7 +4,6 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.utils import timezone
 import os
-import re
 import uuid
 
 # Create your models here
@@ -144,17 +143,6 @@ class DicomServerConfig(models.Model):
     require_calling_ae_validation = models.BooleanField(
         default=True,
         help_text="Require validation of calling AE titles. Only allowed AE titles can connect."
-    )
-    
-    require_ip_validation = models.BooleanField(
-        default=False,
-        help_text="Require IP address validation. Only whitelisted IPs can connect."
-    )
-    
-    allowed_ip_addresses = models.TextField(
-        blank=True,
-        null=True,
-        help_text="Comma-separated list of allowed IP addresses or CIDR ranges (e.g., 192.168.1.0/24, 10.0.0.5)."
     )
     
     # Service Capabilities - SOP Classes
@@ -323,16 +311,6 @@ class DicomServerConfig(models.Model):
             raise ValidationError({
                 'ae_title': 'AE Title cannot exceed 16 characters.'
             })
-        
-        # Validate IP addresses format if IP validation is enabled
-        if self.require_ip_validation and self.allowed_ip_addresses:
-            ip_list = [ip.strip() for ip in self.allowed_ip_addresses.split(',')]
-            for ip in ip_list:
-                # Basic IP/CIDR validation
-                if not re.match(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$', ip):
-                    raise ValidationError({
-                        'allowed_ip_addresses': f'Invalid IP address or CIDR format: {ip}'
-                    })
         
         # Ensure at least one service is enabled
         if not any([self.enable_c_echo, self.enable_c_store, self.enable_c_find, 

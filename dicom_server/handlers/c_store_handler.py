@@ -85,22 +85,7 @@ def handle_c_store(service, event):
                 event,
                 error_message=f"Calling AE '{calling_ae}' not authorized"
             )
-            return 0xA700  # Refused: Out of Resources
-        
-        # Validate remote IP if required
-        t3 = time.time()
-        if not service._validate_remote_ip(remote_ip):
-            logger.info(f"[TIMING] IP validation took {(time.time() - t3)*1000:.2f}ms")
-            logger.warning(f"C-STORE rejected: Remote IP '{remote_ip}' not authorized")
-            service._log_transaction(
-                'C-STORE',
-                'REJECTED',
-                event,
-                error_message=f"Remote IP '{remote_ip}' not authorized"
-            )
-            return 0xA700  # Refused: Out of Resources
-        
-        logger.info(f"[TIMING] IP validation took {(time.time() - t3)*1000:.2f}ms")
+            return 0xA710  # Refused: Not Authorized
         
         # OPTIMIZATION: Only decode dataset if validation or metadata extraction is needed
         # This avoids the expensive decode operation when not required
@@ -153,7 +138,9 @@ def handle_c_store(service, event):
                         # Update error count asynchronously to avoid blocking
                         from ..tasks import update_service_status_async
                         update_service_status_async.delay({'total_errors': 1})
-                        return 0xC000  # Error: Cannot understand
+                        # Per NEMA §F.4.2.3.4.1.4 Table F.4.2-31: the dataset
+                        # parsed but is not a valid instance of the SOP Class.
+                        return 0xA900  # Error: Data Set does not match SOP Class
             logger.info(f"[TIMING] DICOM validation took {(time.time() - t5a)*1000:.2f}ms")
             
             # Extract DICOM metadata
@@ -202,14 +189,30 @@ def handle_c_store(service, event):
                 sop_class_uid=sop_class_uid,
                 error_message="Invalid storage path components"
             )
-            return 0xA700  # Refused: Out of Resources
+            return 0xA710  # Refused: Not Authorized (path-escape input)
         
         # OPTIMIZATION: Write raw encoded dataset directly to file
         # This is MUCH faster than ds.save_as() as it skips decode/re-encode
         t9 = time.time()
-        with open(file_path, 'wb') as f:
-            # Write preamble, prefix, file meta information and raw dataset
-            f.write(event.encoded_dataset())
+        try:
+            with open(file_path, 'wb') as f:
+                # Write preamble, prefix, file meta information and raw dataset
+                f.write(event.encoded_dataset())
+        except OSError as e:
+            # Storage failure (disk full, permission, I/O): the instance could
+            # not be stored. Per NEMA §F.4.2.3.4.1.4 the SCP must report a
+            # storage failure — not "cannot understand" — so peers know the
+            # DATA is fine and should re-send.
+            logger.error(f"C-STORE storage failed: {str(e)}")
+            service._log_transaction(
+                'C-STORE',
+                'FAILURE',
+                event,
+                error_message=f"Storage failure: {str(e)}"
+            )
+            from ..tasks import update_service_status_async
+            update_service_status_async.delay({'total_errors': 1})
+            return 0xA701  # Refused: Unable to perform requested operation
         logger.info(f"[TIMING] File write took {(time.time() - t9)*1000:.2f}ms")
         
         file_size = os.path.getsize(file_path)
@@ -239,24 +242,48 @@ def handle_c_store(service, event):
         )
         
         # Update service statistics asynchronously (non-blocking)
+        # NOTE: these post-write updates must NEVER change the C-STORE status:
+        # the file is already stored and acknowledged, so a broker/cache error
+        # here must not make the modality believe the instance was lost
+        # (a re-send would only create a duplicate).
         from ..tasks import update_service_status_async, update_storage_cache_async
-        
-        update_service_status_async.delay({
-            'total_files_received': 1,
-            'total_bytes_received': file_size,
-            'last_file_received_at': timezone.now()
-        })
+
+        try:
+            update_service_status_async.delay({
+                'total_files_received': 1,
+                'total_bytes_received': file_size,
+                'last_file_received_at': timezone.now()
+            })
+        except Exception as e:
+            logger.error(f"C-STORE: could not queue service-status update: {e}")
         
         # Incrementally update storage cache asynchronously (non-blocking)
         # Statistics only - used by the dashboard, never gates reception.
-        update_storage_cache_async.delay(file_size)
+        try:
+            update_storage_cache_async.delay(file_size)
+        except Exception as e:
+            logger.error(f"C-STORE: could not queue storage-cache update: {e}")
         
-        # Trigger DICOM Handler integration for immediate processing (when ds is available)
-        # This enables immediate processing for C-Store requests, bypassing the 10-minute delay
+        # Trigger DICOM Handler integration for immediate processing.
+        # DB registration / series tracking must NOT depend on the fast-path
+        # decode decision above: when the dataset was not decoded (flat +
+        # timestamp + validation off), re-read the file we just wrote so the
+        # instance is still registered and series completion is still tracked.
         if ds is not None:
             _trigger_dicom_handler_integration(service, file_path, ds, calling_ae)
+        elif fresh_config.trigger_processing_chain:
+            try:
+                # Local import: `dcmread` is function-local when the decode
+                # branch above runs, so re-import it here.
+                from pydicom import dcmread as _dcmread
+                ds = _dcmread(file_path)
+            except Exception as e:
+                logger.error(f"C-STORE: file written but could not be re-read for "
+                             f"DB registration: {e}")
+            else:
+                _trigger_dicom_handler_integration(service, file_path, ds, calling_ae)
         else:
-            logger.debug("[C-STORE] Skipping immediate processing trigger - DICOM dataset not decoded")
+            logger.debug("[C-STORE] Skipping immediate processing trigger - processing chain disabled")
         
         return 0x0000  # Success
         
@@ -271,7 +298,7 @@ def handle_c_store(service, event):
         # Update error count asynchronously to avoid blocking
         from ..tasks import update_service_status_async
         update_service_status_async.delay({'total_errors': 1})
-        return 0xC000  # Error: Cannot understand
+        return 0xC000  # Error: Cannot understand (unparseable data set)
         
     except Exception as e:
         logger.error(f"C-STORE failed: {str(e)}")
@@ -284,7 +311,9 @@ def handle_c_store(service, event):
         # Update error count asynchronously to avoid blocking
         from ..tasks import update_service_status_async
         update_service_status_async.delay({'total_errors': 1})
-        return 0xC000  # Error: Cannot understand
+        # Anything reaching here is an infrastructure/storage failure (the
+        # storage error paths return earlier), not a data problem.
+        return 0xA701  # Refused: Unable to perform requested operation
 
 
 def _validate_dicom_dataset(ds):
@@ -788,18 +817,33 @@ def _process_cstore_file_to_database(file_path, ds, ae_title=None):
                 }
             )
             
-            # Check if instance already exists
-            instance_exists = DICOMInstance.objects.filter(sop_instance_uid=sop_instance_uid).exists()
-            if instance_exists:
-                logger.info(f"[C-STORE] Instance {sop_instance_uid[:8]}... already exists, skipping")
-                return {"status": "skipped", "reason": "duplicate_instance"}
-            
-            # Create instance
-            DICOMInstance.objects.create(
-                series_instance_uid=series,
-                sop_instance_uid=sop_instance_uid,
-                instance_path=file_path
-            )
+            # Replace policy for duplicate SOP Instance UIDs (NEMA PS3.2
+            # §F.4.2.3.4.1.4, Table F.4.2-31 note): SCUs such as the VMS
+            # Dicom Filter re-send entire studies/series after a failure, so a
+            # re-send must REPLACE the existing instance — keeping the DB row
+            # in sync with the (possibly new) file on disk — instead of being
+            # silently skipped.
+            existing = DICOMInstance.objects.filter(
+                sop_instance_uid=sop_instance_uid
+            ).first()
+            if existing and existing.series_instance_uid_id == series.id \
+                    and existing.instance_path == file_path:
+                logger.info(f"[C-STORE] Instance {sop_instance_uid[:8]}... re-sent unchanged, nothing to update")
+            elif existing:
+                logger.info(f"[C-STORE] Instance {sop_instance_uid[:8]}... re-sent, replacing existing DB row")
+                existing.delete()
+                DICOMInstance.objects.create(
+                    series_instance_uid=series,
+                    sop_instance_uid=sop_instance_uid,
+                    instance_path=file_path
+                )
+            else:
+                # Create instance
+                DICOMInstance.objects.create(
+                    series_instance_uid=series,
+                    sop_instance_uid=sop_instance_uid,
+                    instance_path=file_path
+                )
             
             # Update instance count
             series.instance_count = DICOMInstance.objects.filter(series_instance_uid=series).count()
