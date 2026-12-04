@@ -530,7 +530,11 @@ Can
         # Get calling AE from the primitive (populated before handler is called)
         try:
             calling_ae_raw = event.assoc.requestor.primitive.calling_ae_title
-            calling_ae = calling_ae_raw.decode('ascii').strip() if calling_ae_raw else ''
+            # pynetdicom >= 1.x hands us a str; older builds may give bytes
+            if isinstance(calling_ae_raw, bytes):
+                calling_ae = calling_ae_raw.decode('ascii').strip()
+            else:
+                calling_ae = (calling_ae_raw or '').strip()
         except (AttributeError, UnicodeDecodeError) as e:
             logger.warning(f"Failed to decode calling AE title: {e}")
             calling_ae = ''

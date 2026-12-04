@@ -1500,12 +1500,31 @@ class DicomRetrieveJob(models.Model):
             self.failed_instances += failed
         self.save()
     
-    def mark_completed(self, duration=None):
-        """Mark job as completed."""
-        if self.failed_instances > 0 and self.completed_instances < self.total_instances:
-            self.status = 'partial'
+    def mark_completed(self, duration=None, completed=None, total=None):
+        """Mark job as completed.
+        
+        Args:
+            duration: Optional duration in seconds
+            completed: Authoritative completed-instance count (e.g. reconciled
+                       against what the SCP actually stored). Overrides the
+                       progress-counter value when provided.
+            total: Authoritative total-instance count. Overrides when provided.
+        """
+        if completed is not None:
+            self.completed_instances = completed
+        if total is not None:
+            self.total_instances = total
+        
+        if self.failed_instances > 0:
+            # Anything failed: at worst this was a partial retrieve. With an
+            # unknown/zero total we cannot prove anything succeeded, so we
+            # must not report a clean "completed".
+            self.status = 'partial' if self.completed_instances > 0 else 'failed'
+        elif self.completed_instances == 0:
+            # Nothing was actually stored - don't report success.
+            self.status = 'failed'
         else:
-            self.status = 'completed'
+            self.status = 'completed' if self.completed_instances >= self.total_instances else 'partial'
         
         self.completed_at = timezone.now()
         if duration:
@@ -1513,7 +1532,7 @@ class DicomRetrieveJob(models.Model):
         self.save()
         
         # Mark associated query result as retrieved
-        if self.query_result:
+        if self.query_result and self.status == 'completed':
             self.query_result.mark_retrieved()
     
     def mark_failed(self, error_message):

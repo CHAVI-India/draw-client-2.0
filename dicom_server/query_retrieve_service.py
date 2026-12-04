@@ -329,37 +329,70 @@ class DicomQueryRetrieveService:
                 max_pdu=remote_node.max_pdu_size
             )
             
+            final_status = None
             if assoc.is_established:
                 responses = assoc.send_c_move(ds, move_dest, sop_class)
-                
+
                 for status, identifier in responses:
                     if status:
+                        final_status = status
                         # Update progress based on status
                         if hasattr(status, 'NumberOfRemainingSuboperations'):
                             remaining = status.NumberOfRemainingSuboperations
                             completed = status.NumberOfCompletedSuboperations
                             failed = status.NumberOfFailedSuboperations
-                            
+
                             total = remaining + completed + failed
                             if job.total_instances == 0:
                                 job.total_instances = total
-                            
+
                             job.completed_instances = completed
                             job.failed_instances = failed
                             job.save()
-                        
+
                         if status.Status == 0x0000:  # Success
                             logger.info(f"C-MOVE completed successfully")
                             break
-                
+
                 assoc.release()
                 remote_node.update_last_connection()
             else:
                 raise Exception("Failed to establish association")
-            
-            # Mark job as completed
-            job.mark_completed()
-            logger.info(f"Retrieve job {job.job_id} completed")
+
+            # A C-MOVE "success" only means the remote finished attempting the
+            # move - instances are delivered on a SEPARATE inbound C-STORE
+            # association. Reconcile the job against what was actually stored.
+            stored = _count_stored_instances_for_study(study_uid, since=job.started_at)
+
+            # Final C-MOVE status indicates the move destination was
+            # unreachable / all sub-operations failed, etc.
+            if final_status is not None and final_status.Status >= 0x0100:
+                reason = getattr(final_status, 'FailureReason', None)
+                detail = f" (failure reason 0x{reason:04X})" if reason is not None else ""
+                job.mark_failed(
+                    f"C-MOVE rejected by remote node: status "
+                    f"0x{final_status.Status:04X}{detail} "
+                    f"({stored} instances stored)"
+                )
+                return job
+
+            if stored < 0:
+                # Reconciliation unavailable - fall back to protocol counters.
+                job.mark_completed()
+            elif stored == 0:
+                # Protocol completed but nothing arrived - the inbound C-STORE
+                # leg failed (destination unreachable, AE not authorized, ...).
+                job.mark_failed(
+                    "C-MOVE reported success but no instances were stored. "
+                    "Check that the remote node can reach this server's DICOM "
+                    "port and that its AE title is allowed for incoming "
+                    "connections (move destination: "
+                    f"{move_dest})."
+                )
+            else:
+                job.mark_completed(completed=stored, total=stored)
+
+            logger.info(f"Retrieve job {job.job_id} finished: {stored} instances stored")
             return job
             
         except Exception as e:
@@ -442,11 +475,13 @@ class DicomQueryRetrieveService:
                 evt_handlers=[(evt.EVT_C_STORE, self._handle_cstore_subop)],
             )
             
+            final_status = None
             if assoc.is_established:
                 responses = assoc.send_c_get(ds, sop_class)
                 
                 for status, identifier in responses:
                     if status:
+                        final_status = status
                         # Update progress
                         if hasattr(status, 'NumberOfRemainingSuboperations'):
                             remaining = status.NumberOfRemainingSuboperations
@@ -470,9 +505,30 @@ class DicomQueryRetrieveService:
             else:
                 raise Exception("Failed to establish association")
             
-            # Mark job as completed
-            job.mark_completed()
-            logger.info(f"Retrieve job {job.job_id} completed")
+            # C-GET sub-operations are C-STOREs on this same association, so
+            # reconcile against what actually reached the database.
+            stored = _count_stored_instances_for_study(study_uid, since=job.started_at)
+            
+            if final_status is not None and final_status.Status >= 0x0100:
+                reason = getattr(final_status, 'FailureReason', None)
+                detail = f" (failure reason 0x{reason:04X})" if reason is not None else ""
+                job.mark_failed(
+                    f"C-GET failed: status 0x{final_status.Status:04X}{detail} "
+                    f"({stored} instances stored)"
+                )
+                return job
+            
+            if stored < 0:
+                # Reconciliation unavailable - fall back to protocol counters.
+                job.mark_completed()
+            elif stored == 0:
+                job.mark_failed(
+                    "C-GET reported success but no instances were stored."
+                )
+            else:
+                job.mark_completed(completed=stored, total=stored)
+            
+            logger.info(f"Retrieve job {job.job_id} finished: {stored} instances stored")
             return job
             
         except Exception as e:
@@ -608,6 +664,44 @@ class DicomQueryRetrieveService:
             return StudyRootQueryRetrieveInformationModelGet
         else:
             return StudyRootQueryRetrieveInformationModelGet
+
+
+def _count_stored_instances_for_study(study_uid, since=None):
+    """
+    Count instances actually stored for a study (reconciliation after a
+    C-MOVE/C-GET). C-MOVE delivers instances on a separate inbound C-STORE
+    association, so the only trustworthy completion metric is what the SCP
+    actually persisted.
+
+    Args:
+        study_uid: Study Instance UID to count
+        since: Only count series created at/after this datetime
+
+    Returns:
+        int: instance count, or -1 if the count could not be determined
+    """
+    try:
+        from dicom_handler.models import DICOMSeries
+        qs = DICOMSeries.objects.filter(study__study_instance_uid=study_uid)
+        if since:
+            qs = qs.filter(created_at__gte=since)
+        count = sum(s.instance_count or 0 for s in qs)
+        if count > 0:
+            return count
+        # DB registration only covers CT/MR/PT modalities - fall back to the
+        # C-STORE audit log so other modalities (RTSTRUCT, SC, ...) also count.
+        from .models import DicomTransaction
+        tx_qs = DicomTransaction.objects.filter(
+            transaction_type='C-STORE',
+            status='SUCCESS',
+            study_instance_uid=study_uid,
+        )
+        if since:
+            tx_qs = tx_qs.filter(timestamp__gte=since)
+        return tx_qs.count()
+    except Exception as e:
+        logger.warning(f"Could not reconcile stored instances for study {study_uid}: {e}")
+        return -1  # unknown - caller treats non-zero as "something arrived"
 
 
 # Singleton instance
