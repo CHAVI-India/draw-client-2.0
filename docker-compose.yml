@@ -93,6 +93,56 @@ services:
         soft: 65536
         hard: 65536
 
+  # Standalone DICOM service: owns the SCP listener (inbound C-STORE / server-side
+  # Q/R) and the outbound Query/Retrieve job poller. It is the only process that
+  # binds 11112 — the web layer never starts it in-process (§4.8). Always on;
+  # a crashed listener makes the process exit non-zero and this restart policy
+  # restarts it.
+  dicom-scp:
+    build: .
+    container_name: draw-client-dicom-scp-docker
+    command: ["./entrypoint.docker.sh", "python", "-m", "dicom_server.dicom_service"]
+    env_file:
+      - .env.docker
+    environment:
+      - DOCKER_CONTAINER=true
+      # Handled by the `migrate` service above; see entrypoint.docker.sh.
+      - RUN_MIGRATIONS=false
+      # Optional tuning (defaults are fine):
+      #   DICOM_QR_POLL_INTERVAL  poller idle sleep seconds (default 1.5)
+      #   DICOM_QR_WORKERS        concurrent job worker threads (default 2)
+      #   DICOM_JOB_STALE_SECONDS stale-claim timeout (default 1800)
+    volumes:
+      - app_data:/app
+      - ./logs:/app/logs
+      - ./staticfiles:/app/staticfiles
+      - "dicomdata:/app/datastore"
+      - ./certs:/usr/local/share/ca-certificates:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      # REQUIRED — the SCP path uses the Django cache (AE validation) and queues
+      # Celery work (transaction log, series chain trigger). If memcached is
+      # unreachable the AE-validation cache errors out and inbound associations
+      # get rejected; if RabbitMQ is unreachable, chain triggers and transaction
+      # logging are lost.
+      memcached:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket; socket.create_connection(('127.0.0.1', 11112), 3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
   celery:
     build: .
     container_name: draw-client-celery-docker

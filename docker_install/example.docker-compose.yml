@@ -75,8 +75,6 @@ services:
         condition: service_completed_successfully
     env_file:
       - .env
-    ports:
-      - "11112:11112"  # DICOM SCP port - for receiving DICOM files from modalities/PACS
     volumes:
       - app_data:/app
       - ./logs:/app/logs
@@ -95,6 +93,59 @@ services:
         hard: 65536
     #extra_hosts:
     #  - "ctkstore=<IPADDRESS>"
+
+  # Standalone DICOM service: owns the SCP listener (inbound C-STORE /
+  # server-side Q/R) and the outbound Query/Retrieve job poller. It is the
+  # only container that publishes 11112 — the web container never binds it.
+  # Always on; if the listener dies the process exits non-zero and the
+  # restart policy brings it back.
+  dicom-scp:
+    image: public.ecr.aws/g0w3c0z2/draw-client-2.0:latest
+    container_name: draw-client-dicom-scp-docker
+    command: ["./entrypoint.docker.sh", "python", "-m", "dicom_server.dicom_service"]
+    env_file:
+      - .env
+    environment:
+      - DOCKER_CONTAINER=true
+      # Handled by the `migrate` service above; see entrypoint.docker.sh.
+      - RUN_MIGRATIONS=false
+      # Optional tuning (defaults are fine):
+      #   DICOM_QR_POLL_INTERVAL  poller idle sleep seconds (default 1.5)
+      #   DICOM_QR_WORKERS        concurrent job worker threads (default 2)
+      #   DICOM_JOB_STALE_SECONDS stale-claim timeout (default 1800)
+    ports:
+      - "11112:11112"  # DICOM SCP port - for receiving DICOM files from modalities/PACS
+    volumes:
+      - app_data:/app
+      - ./logs:/app/logs
+      - ./staticfiles:/app/staticfiles
+      - "dicomdata:/app/datastore"
+      - ./certs:/usr/local/share/ca-certificates:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      # REQUIRED — the SCP path uses the Django cache (AE validation) and
+      # queues Celery work (transaction log, series chain trigger).
+      memcached:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket; socket.create_connection(('127.0.0.1', 11112), 3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    # If you use extra_hosts on django-web/celery (e.g. "variantps=<IP>"),
+    # add them here too: outbound Query/Retrieve now runs in this container.
+    #extra_hosts:
+    #  - "variantps=<IPADDRESS>"
 
   celery:
     image: public.ecr.aws/g0w3c0z2/draw-client-2.0:latest

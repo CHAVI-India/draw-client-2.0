@@ -1,6 +1,4 @@
 from django.apps import AppConfig
-from django.db import connection
-from django.db.utils import OperationalError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -9,59 +7,53 @@ logger = logging.getLogger(__name__)
 class DicomServerConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'dicom_server'
-    
+
     def ready(self):
         """
         Called when Django starts up.
-        Handles cleanup and auto-start of DICOM service.
+
+        The DICOM SCP no longer starts in-process: it runs as a standalone
+        process (``python -m dicom_server.dicom_service``) supervised by the
+        container runtime / OS. The only remaining startup work is marking
+        the service status stopped when the standalone process has stopped
+        sending its liveness heartbeat.
         """
-        # Only run in the main process, not in management commands or migrations
+        # Only run in web-server processes, not management commands / migrations
         import sys
         # Check for gunicorn in any argv element (handles 'gunicorn' and 'python -m gunicorn')
         is_gunicorn = any('gunicorn' in arg for arg in sys.argv)
         if 'runserver' not in sys.argv and not is_gunicorn:
             return
-        
-        # Skip if running migrations or if database is not ready
+
         if 'migrate' in sys.argv or 'makemigrations' in sys.argv:
             return
-        
+
         # Defer database access until after startup using a thread
-        # This prevents accessing DB during app initialization
         import threading
-        
-        def initialize_service():
-            # Wait a moment for Django to fully initialize
+
+        def cleanup_stale_status():
             import time
             time.sleep(1)
-            
             try:
-                # Check if database tables exist before accessing
-                from django.db import connection
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT EXISTS (SELECT FROM information_schema.tables "
-                        "WHERE table_name='dicom_server_dicomserverconfig')"
+                from .models import DicomServiceStatus
+                status = DicomServiceStatus.objects.filter(pk=1).first()
+                # Heartbeat-based staleness: the standalone service writes
+                # last_heartbeat_at every 30s. No heartbeat for 5+ minutes
+                # means its process died (or was never started).
+                if (
+                    status is not None
+                    and status.is_running
+                    and not status.is_heartbeat_fresh
+                ):
+                    logger.info(
+                        "Marking DICOM service stopped: no recent heartbeat "
+                        "from the standalone DICOM service process"
                     )
-                    tables_exist = cursor.fetchone()[0]
-                
-                if not tables_exist:
-                    logger.info("DICOM server tables not yet created. Skipping auto-start.")
-                    return
-                
-                from .service_manager import cleanup_stale_status, auto_start_service
-                
-                # Clean up any stale service status from previous runs
-                cleanup_stale_status()
-                
-                # Auto-start service if configured
-                auto_start_service()
-                
-            except OperationalError as e:
-                logger.warning(f"Database not ready for DICOM server initialization: {str(e)}")
+                    status.is_running = False
+                    status.active_connections = 0
+                    status.save()
             except Exception as e:
-                logger.error(f"Error in DICOM server app ready: {str(e)}")
-        
-        # Start initialization in background thread
-        thread = threading.Thread(target=initialize_service, daemon=True)
+                logger.warning(f"Could not check DICOM service heartbeat: {e}")
+
+        thread = threading.Thread(target=cleanup_stale_status, daemon=True)
         thread.start()
