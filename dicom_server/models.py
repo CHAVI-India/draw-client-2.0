@@ -733,6 +733,11 @@ class DicomServiceStatus(models.Model):
         null=True,
         help_text="Timestamp of last file received."
     )
+    last_heartbeat_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Timestamp of the last liveness heartbeat from the DICOM service process (used to detect a dead service)."
+    )
     
     # Metadata
     updated_at = models.DateTimeField(
@@ -1213,6 +1218,18 @@ class DicomQuery(models.Model):
         help_text="Query execution time in seconds"
     )
     
+    # Job claiming (executed by the DICOM service poller, not the web thread)
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the DICOM service worker claimed this job (refreshed while running as a liveness heartbeat)"
+    )
+    worker_id = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Identifier of the worker that claimed this job (hostname + thread id)"
+    )
+    
     class Meta:
         ordering = ['-initiated_at']
         verbose_name = "DICOM Query"
@@ -1225,6 +1242,14 @@ class DicomQuery(models.Model):
     
     def __str__(self):
         return f"Query {self.query_id} - {self.query_level} on {self.remote_node.name}"
+    
+    def mark_started(self, worker_id=''):
+        """Mark query as started (called by the claiming worker)."""
+        self.status = 'in_progress'
+        self.claimed_at = timezone.now()
+        if worker_id:
+            self.worker_id = worker_id
+        self.save()
     
     def mark_completed(self, results_count, duration=None):
         """Mark query as completed."""
@@ -1442,6 +1467,18 @@ class DicomRetrieveJob(models.Model):
         help_text="Local path where retrieved files are stored"
     )
     
+    # Job claiming (executed by the DICOM service poller, not the web thread)
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the DICOM service worker claimed this job (refreshed while running as a liveness heartbeat)"
+    )
+    worker_id = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Identifier of the worker that claimed this job (hostname + thread id)"
+    )
+    
     class Meta:
         ordering = ['-initiated_at']
         verbose_name = "DICOM Retrieve Job"
@@ -1462,10 +1499,14 @@ class DicomRetrieveJob(models.Model):
             return 0
         return round((self.completed_instances / self.total_instances) * 100, 1)
     
-    def mark_started(self, total_instances=0):
-        """Mark job as started."""
+    def mark_started(self, total_instances=0, worker_id=''):
+        """Mark job as started (called by the claiming worker; sets the
+        claim liveness fields, refreshed periodically while the job runs)."""
         self.status = 'in_progress'
         self.started_at = timezone.now()
+        self.claimed_at = timezone.now()
+        if worker_id:
+            self.worker_id = worker_id
         if total_instances:
             self.total_instances = total_instances
         self.save()
@@ -1519,3 +1560,189 @@ class DicomRetrieveJob(models.Model):
         self.error_message = error_message
         self.completed_at = timezone.now()
         self.save()
+
+class DicomPushJob(models.Model):
+    """
+    Model to track outbound DICOM C-STORE push operations ("Send Files" export).
+    Created by the web layer; executed by the DICOM service poller (job-row
+    contract — the web request only creates and polls the row).
+    """
+    
+    PUSH_STATUSES = [
+        ('pending', 'Pending'),
+        ('in_progress', 'In Progress'),
+        ('completed', 'Completed'),
+        ('partial', 'Partially Completed'),
+        ('failed', 'Failed'),
+    ]
+    
+    # Job Identification
+    job_id = models.UUIDField(
+        unique=True,
+        editable=False,
+        help_text="Unique identifier for this push job"
+    )
+    remote_node = models.ForeignKey(
+        RemoteDicomNode,
+        on_delete=models.CASCADE,
+        related_name='push_jobs',
+        help_text="Remote DICOM node the files are pushed to"
+    )
+    
+    # What to Push (exactly one of the two sources is populated)
+    series_uids = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Series Instance UIDs to push (series-level export)"
+    )
+    selected_file_paths = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Local file paths to push (selective export)"
+    )
+    include_rtstruct = models.BooleanField(
+        default=True,
+        help_text="Include RT Structure Set files when pushing series"
+    )
+    
+    # Execution
+    initiated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='dicom_push_jobs',
+        help_text="User who initiated this push"
+    )
+    initiated_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    
+    status = models.CharField(
+        max_length=20,
+        choices=PUSH_STATUSES,
+        default='pending',
+        help_text="Current status of the push"
+    )
+    
+    # Progress
+    total_files = models.IntegerField(default=0)
+    sent_files = models.IntegerField(default=0)
+    failed_files = models.IntegerField(default=0)
+    error_message = models.TextField(blank=True)
+    
+    # Job claiming (executed by the DICOM service poller)
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the DICOM service worker claimed this job (refreshed while running as a liveness heartbeat)"
+    )
+    worker_id = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Identifier of the worker that claimed this job (hostname + thread id)"
+    )
+    
+    # Performance
+    duration_seconds = models.FloatField(null=True, blank=True)
+    
+    class Meta:
+        ordering = ['-initiated_at']
+        verbose_name = "DICOM Push Job"
+        verbose_name_plural = "DICOM Push Jobs"
+        indexes = [
+            models.Index(fields=['-initiated_at']),
+            models.Index(fields=['status']),
+        ]
+    
+    def __str__(self):
+        return f"Push Job {self.job_id} to {self.remote_node.name}"
+    
+    @property
+    def progress_percent(self):
+        """Calculate progress percentage."""
+        if self.total_files == 0:
+            return 0
+        return round(((self.sent_files + self.failed_files) / self.total_files) * 100, 1)
+    
+    def mark_started(self, total_files=0, worker_id=''):
+        """Mark job as started (called by the claiming worker)."""
+        self.status = 'in_progress'
+        self.started_at = timezone.now()
+        self.claimed_at = timezone.now()
+        if worker_id:
+            self.worker_id = worker_id
+        if total_files:
+            self.total_files = total_files
+        self.save()
+    
+    def update_progress(self, sent=0, failed=0):
+        """Update job progress (per-file callback from the push service)."""
+        if sent:
+            self.sent_files += sent
+        if failed:
+            self.failed_files += failed
+        self.save()
+    
+    def mark_completed(self, duration=None):
+        """Mark job as completed/partial based on the file counters."""
+        if self.failed_files > 0:
+            self.status = 'partial' if self.sent_files > 0 else 'failed'
+        elif self.sent_files == 0:
+            self.status = 'failed'
+        else:
+            self.status = 'completed'
+        self.completed_at = timezone.now()
+        if duration:
+            self.duration_seconds = duration
+        self.save()
+    
+    def mark_failed(self, error_message):
+        """Mark job as failed."""
+        self.status = 'failed'
+        self.error_message = error_message
+        self.completed_at = timezone.now()
+        self.save()
+
+
+class DicomConnectionTest(models.Model):
+    """
+    Model to track remote-node connection tests (C-ECHO).
+    Keeps C-ECHO out of the web thread: the view creates a row, the DICOM
+    service poller runs the echo and fills the result; the UI polls.
+    """
+    
+    TEST_STATUSES = [
+        ('pending', 'Pending'),
+        ('success', 'Success'),
+        ('failed', 'Failed'),
+    ]
+    
+    node = models.ForeignKey(
+        RemoteDicomNode,
+        on_delete=models.CASCADE,
+        related_name='connection_tests',
+        help_text="Remote DICOM node to test"
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=TEST_STATUSES,
+        default='pending',
+    )
+    message = models.TextField(
+        blank=True,
+        help_text="Result detail (e.g. latency on success, error on failure)"
+    )
+    checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = "DICOM Connection Test"
+        verbose_name_plural = "DICOM Connection Tests"
+        indexes = [
+            models.Index(fields=['status']),
+        ]
+    
+    def __str__(self):
+        return f"Connection Test {self.status}: {self.node.name}"
