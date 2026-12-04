@@ -138,6 +138,8 @@ function testConnection(nodeId) {
     resultDiv.innerHTML = '<div class="p-4 bg-blue-50 text-blue-700 rounded">Testing connection...</div>';
     resultDiv.classList.remove('hidden');
     
+    // Enqueue the C-ECHO test (executed by the DICOM service poller),
+    // then poll the test row until it reaches a terminal status.
     fetch(`/dicom-server/qr/nodes/${nodeId}/test/`, {
         method: 'POST',
         headers: {
@@ -152,25 +154,10 @@ function testConnection(nodeId) {
         return response.json();
     })
     .then(data => {
-        console.log('Connection test response:', data);
-        if (data.success) {
-            resultDiv.innerHTML = `
-                <div class="p-4 bg-green-50 text-green-700 rounded border border-green-200">
-                    <p class="font-medium text-lg">✓ Connection Successful!</p>
-                    <p class="text-sm mt-1">${data.message}</p>
-                    ${data.last_connection ? `<p class="text-sm mt-1">Last connection: ${new Date(data.last_connection).toLocaleString()}</p>` : ''}
-                </div>
-            `;
-            // Reload after 3 seconds to update the last connection time
-            setTimeout(() => location.reload(), 3000);
-        } else {
-            resultDiv.innerHTML = `
-                <div class="p-4 bg-red-50 text-red-700 rounded border border-red-200">
-                    <p class="font-medium text-lg">✗ Connection Failed</p>
-                    <p class="text-sm mt-1">${data.message}</p>
-                </div>
-            `;
+        if (!data.success || !data.test_id) {
+            throw new Error(data.message || 'Could not queue the connection test');
         }
+        pollTestStatus(nodeId, data.test_id);
     })
     .catch(error => {
         console.error('Connection test error:', error);
@@ -181,6 +168,57 @@ function testConnection(nodeId) {
             </div>
         `;
     });
+}
+
+function pollTestStatus(nodeId, testId) {
+    const resultDiv = document.getElementById(`test-result-${nodeId}`);
+    const startedAt = Date.now();
+    const timeoutMs = 2 * 60 * 1000; // 2-minute cap
+    
+    const timer = setInterval(() => {
+        if (Date.now() - startedAt > timeoutMs) {
+            clearInterval(timer);
+            if (resultDiv) {
+                resultDiv.innerHTML = `
+                    <div class="p-4 bg-yellow-50 text-yellow-700 rounded border border-yellow-200">
+                        <p class="font-medium text-lg">⚠ Test timed out</p>
+                        <p class="text-sm mt-1">The DICOM service did not finish the test in time. Check that it is running, then try again.</p>
+                    </div>
+                `;
+            }
+            return;
+        }
+        
+        fetch(`/dicom-server/qr/connection-tests/${testId}/status/`)
+            .then(r => r.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    clearInterval(timer);
+                    if (resultDiv) {
+                        resultDiv.innerHTML = `
+                            <div class="p-4 bg-green-50 text-green-700 rounded border border-green-200">
+                                <p class="font-medium text-lg">✓ Connection Successful!</p>
+                                <p class="text-sm mt-1">${data.message}</p>
+                            </div>
+                        `;
+                    }
+                    // Reload after 3 seconds to refresh the last-connection time
+                    setTimeout(() => location.reload(), 3000);
+                } else if (data.status === 'failed') {
+                    clearInterval(timer);
+                    if (resultDiv) {
+                        resultDiv.innerHTML = `
+                            <div class="p-4 bg-red-50 text-red-700 rounded border border-red-200">
+                                <p class="font-medium text-lg">✗ Connection Failed</p>
+                                <p class="text-sm mt-1">${data.message}</p>
+                            </div>
+                        `;
+                    }
+                }
+                // pending/in_progress: keep polling
+            })
+            .catch(() => {}); // transient error: keep polling
+    }, 2000);
 }
 </script>
 {% endblock %}

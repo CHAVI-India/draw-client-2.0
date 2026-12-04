@@ -52,6 +52,20 @@
     </div>
 
     <!-- Results -->
+    {% if query.status == 'pending' or query.status == 'in_progress' %}
+        <div id="query-status-banner" class="mb-6 p-4 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <svg class="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                </svg>
+                <div>
+                    <p class="font-medium">Query is running on the DICOM service…</p>
+                    <p class="text-sm">This page updates automatically when it finishes.</p>
+                </div>
+            </div>
+        </div>
+    {% endif %}
     {% if results %}
         <div class="space-y-4">
             {% for result in results %}
@@ -167,9 +181,82 @@
 </div>
 
 <script>
+// ---- Query status polling (row executed by the DICOM service poller) ----
+const queryId = {{ query.query_id|json_script }};
+const queryStatusUrl = `/dicom-server/qr/query/${queryId}/status/`;
+const queryTerminal = ['completed', 'failed'];
+
+function pollQueryStatus() {
+    if (queryTerminal.includes('{{ query.status }}')) return; // nothing to poll
+    fetch(queryStatusUrl)
+        .then(r => r.json())
+        .then(data => {
+            if (queryTerminal.includes(data.status)) {
+                window.location.reload(); // results are now available
+            }
+        })
+        .catch(() => {}); // transient error: keep polling
+}
+setInterval(pollQueryStatus, 2000);
+
+// ---- Retrieve job polling (job-row contract) ----
+function retrieveProgressMarkup(data, method) {
+    const terminal = ['completed', 'partial', 'failed', 'cancelled'];
+    if (terminal.includes(data.status)) {
+        const colors = {
+            completed: 'bg-green-50 text-green-700',
+            partial: 'bg-yellow-50 text-yellow-700',
+            failed: 'bg-red-50 text-red-700',
+            cancelled: 'bg-gray-100 text-gray-600',
+        };
+        const color = colors[data.status] || 'bg-gray-100 text-gray-600';
+        const icon = data.status === 'completed' ? '✓' : (data.status === 'partial' ? '⚠' : '✗');
+        return `
+            <div class="p-4 ${color} rounded">
+                <p class="font-medium">${icon} ${data.status === 'partial' ? 'Partially completed' : data.status.charAt(0).toUpperCase() + data.status.slice(1)} ${method}
+                    (${data.completed_instances ?? data.sent_files ?? 0}/${data.total_instances ?? '?'}${data.failed_instances ? `, ${data.failed_instances} failed` : ''})</p>
+                ${data.error_message ? `<p class="text-sm mt-1">${data.error_message}</p>` : ''}
+                <a href="/dicom-server/qr/retrieve/jobs/" class="text-sm underline mt-2 inline-block">View retrieve jobs →</a>
+            </div>`;
+    }
+    return `
+        <div class="p-4 bg-blue-50 text-blue-700 rounded">
+            <p class="font-medium">${method} in progress — ${data.completed_instances ?? 0}/${data.total_instances ?? '?'}${data.failed_instances ? ` (${data.failed_instances} failed)` : ''}</p>
+            <div class="w-full bg-blue-200 rounded-full h-2 mt-2">
+                <div class="bg-blue-600 h-2 rounded-full" style="width: ${data.progress_percent ?? 0}%"></div>
+            </div>
+            <p class="text-xs mt-1">This box updates automatically; you can close the page and check “Retrieve Jobs” any time.</p>
+        </div>`;
+}
+
+function startRetrievePolling(statusDiv, jobId, method) {
+    const startedAt = Date.now();
+    const timeoutMs = 15 * 60 * 1000; // 15-minute cap on auto-updates
+    const timer = setInterval(() => {
+        if (Date.now() - startedAt > timeoutMs) {
+            clearInterval(timer);
+            statusDiv.innerHTML = `
+                <div class="p-4 bg-gray-50 text-gray-600 rounded">
+                    <p class="font-medium">Transfer may still be running in the background.</p>
+                    <p class="text-sm mt-1">Stop auto-updating after 15 minutes — check the latest state in the jobs list.</p>
+                    <a href="/dicom-server/qr/retrieve/jobs/" class="text-sm underline mt-2 inline-block">Check Retrieve Jobs →</a>
+                </div>`;
+            return;
+        }
+        fetch(`/dicom-server/qr/retrieve/jobs/${jobId}/status/`)
+            .then(r => r.json())
+            .then(data => {
+                const terminal = ['completed', 'partial', 'failed', 'cancelled'];
+                statusDiv.innerHTML = retrieveProgressMarkup(data, method);
+                if (terminal.includes(data.status)) clearInterval(timer);
+            })
+            .catch(() => {}); // keep polling on transient errors
+    }, 2000);
+}
+
 function retrieveStudy(resultId) {
     const statusDiv = document.getElementById(`retrieve-status-${resultId}`);
-    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 text-blue-700 rounded">Initiating retrieve...</div>';
+    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 text-blue-700 rounded">Queueing retrieve…</div>';
     statusDiv.classList.remove('hidden');
     
     fetch(`/dicom-server/qr/retrieve/study/${resultId}/`, {
@@ -182,13 +269,7 @@ function retrieveStudy(resultId) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            statusDiv.innerHTML = `
-                <div class="p-4 bg-green-50 text-green-700 rounded">
-                    <p class="font-medium">✓ ${data.message}</p>
-                    <p class="text-sm mt-1">Job ID: ${data.job_id}</p>
-                    <a href="/dicom-server/qr/retrieve/jobs/" class="text-sm underline mt-2 inline-block">View retrieve jobs →</a>
-                </div>
-            `;
+            startRetrievePolling(statusDiv, data.job_id, 'C-MOVE/C-GET study retrieve');
         } else {
             statusDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded">✗ ${data.message}</div>`;
         }
@@ -200,7 +281,7 @@ function retrieveStudy(resultId) {
 
 function retrieveSeries(resultId) {
     const statusDiv = document.getElementById(`retrieve-status-${resultId}`);
-    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 text-blue-700 rounded">Initiating retrieve...</div>';
+    statusDiv.innerHTML = '<div class="p-4 bg-blue-50 text-blue-700 rounded">Queueing retrieve…</div>';
     statusDiv.classList.remove('hidden');
     
     fetch(`/dicom-server/qr/retrieve/series/${resultId}/`, {
@@ -213,13 +294,7 @@ function retrieveSeries(resultId) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            statusDiv.innerHTML = `
-                <div class="p-4 bg-green-50 text-green-700 rounded">
-                    <p class="font-medium">✓ ${data.message}</p>
-                    <p class="text-sm mt-1">Job ID: ${data.job_id}</p>
-                    <a href="/dicom-server/qr/retrieve/jobs/" class="text-sm underline mt-2 inline-block">View retrieve jobs →</a>
-                </div>
-            `;
+            startRetrievePolling(statusDiv, data.job_id, 'C-MOVE/C-GET series retrieve');
         } else {
             statusDiv.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded">✗ ${data.message}</div>`;
         }

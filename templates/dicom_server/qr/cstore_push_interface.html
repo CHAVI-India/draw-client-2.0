@@ -237,21 +237,59 @@ function sendSelectedSeries() {
     })
     .then(response => response.json())
     .then(data => {
-        // Hide progress modal
-        document.getElementById('progress-modal').classList.add('hidden');
-        
         if (data.success) {
-            alert(`Success! Sent ${data.sent_count}/${data.total_files} files to {{ node.name }}`);
-            // Deselect all after successful send
-            deselectAll();
+            // Job queued — keep the modal up and poll the push job row.
+            document.getElementById('progress-message').textContent =
+                'Push job queued — waiting for the DICOM service to start…';
+            pollPushJob(data.job_id);
         } else {
-            alert(`Error: ${data.error_message || 'Failed to send files'}\n\nSent: ${data.sent_count}/${data.total_files}`);
+            document.getElementById('progress-modal').classList.add('hidden');
+            alert(`Error: ${data.message || 'Failed to queue the push'}`);
         }
     })
     .catch(error => {
         document.getElementById('progress-modal').classList.add('hidden');
         alert(`Error: ${error.message}`);
     });
+}
+
+function pollPushJob(jobId) {
+    const message = document.getElementById('progress-message');
+    const startedAt = Date.now();
+    const timeoutMs = 30 * 60 * 1000; // 30-minute cap
+    
+    const timer = setInterval(() => {
+        if (Date.now() - startedAt > timeoutMs) {
+            clearInterval(timer);
+            message.textContent = 'Still running — this page will not track it further. Check the job in the server logs or re-open this page.';
+            return;
+        }
+        
+        fetch(`/dicom-server/qr/push/jobs/${jobId}/status/`)
+            .then(r => r.json())
+            .then(data => {
+                const terminal = ['completed', 'partial', 'failed'];
+                if (data.status === 'in_progress' || data.status === 'pending') {
+                    message.textContent = `Sending ${data.sent_files}/${data.total_files || '?'} files` +
+                        (data.failed_files ? ` (${data.failed_files} failed)` : '') + '…';
+                    return; // keep polling
+                }
+                
+                clearInterval(timer);
+                if (terminal.includes(data.status)) {
+                    const detail = data.error_message ? `\n\n${data.error_message}` : '';
+                    if (data.status === 'completed') {
+                        alert(`Success! Sent ${data.sent_files}/${data.total_files} files to {{ node.name }}${detail}`);
+                        document.getElementById('progress-modal').classList.add('hidden');
+                        deselectAll();
+                    } else {
+                        alert(`${data.status === 'partial' ? 'Partial success' : 'Failed'}: ${data.sent_files}/${data.total_files || '?'} files sent` + detail);
+                        document.getElementById('progress-modal').classList.add('hidden');
+                    }
+                }
+            })
+            .catch(() => {}); // transient error: keep polling
+    }, 2000);
 }
 </script>
 {% endblock %}
