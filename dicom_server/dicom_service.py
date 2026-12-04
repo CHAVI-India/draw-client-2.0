@@ -155,13 +155,17 @@ class ScpListener:
             return
 
         self.enabled = cfg.service_enabled
+        signature = self._signature(cfg)
         if not self.enabled:
+            # Record the signature so the periodic sync does not mistake the
+            # deliberately-stopped listener for a config drift and keep
+            # attempting to (re)start it while the service is disabled.
+            self.config_signature = signature
             if self.alive():
                 logger.warning("service_enabled is off in config — stopping SCP listener")
                 self.stop()
             return
 
-        signature = self._signature(cfg)
         if self.alive() and signature != self.config_signature:
             logger.warning(
                 "SCP configuration changed (AE title/host/port) — restarting listener"
@@ -172,12 +176,18 @@ class ScpListener:
             else:
                 logger.critical("SCP listener failed to restart with new configuration")
         elif not self.alive():
-            # Listener died but the main loop has not exited yet: try once.
-            logger.warning("SCP listener not alive — attempting to (re)start")
-            if self.start():
-                self.config_signature = signature
+            if self.config_signature is None:
+                # First sync (boot): a stopped listener is expected state,
+                # not config drift — start it quietly.
+                if not self.start():
+                    logger.critical("SCP listener failed to start")
             else:
-                logger.critical("SCP listener failed to (re)start")
+                # Listener died after a previous (re)start: try once.
+                logger.warning("SCP listener not alive — attempting to (re)start")
+                if self.start():
+                    self.config_signature = signature
+                else:
+                    logger.critical("SCP listener failed to (re)start")
 
 
 # ---------------------------------------------------------------------------
