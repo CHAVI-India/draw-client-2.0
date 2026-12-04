@@ -145,16 +145,31 @@ class DicomQueryRetrieveService:
             return 0xC210  # Cannot understand / out of resources
 
     
-    def test_connection(self, remote_node):
+    def test_connection(self, remote_node, node_test=None):
         """
         Test connection to a remote DICOM node using C-ECHO.
         
         Args:
             remote_node: RemoteDicomNode instance
+            node_test: optional DicomConnectionTest row to fill with the
+                result (job-row contract: the web view creates the row and
+                the DICOM service poller executes the test)
         
         Returns:
             tuple: (success: bool, message: str)
         """
+        success, message = self._perform_echo(remote_node)
+        
+        if node_test is not None:
+            node_test.status = 'success' if success else 'failed'
+            node_test.message = message
+            node_test.checked_at = timezone.now()
+            node_test.save()
+        
+        return success, message
+    
+    def _perform_echo(self, remote_node):
+        """Run a C-ECHO against remote_node. Returns (success, message)."""
         try:
             # Check if node supports outgoing operations (Q/R)
             if not remote_node.outgoing_ae_title:
@@ -192,7 +207,7 @@ class DicomQueryRetrieveService:
             logger.error(f"Connection test failed for {remote_node.name}", exc_info=True)
             return False, "Connection test failed"
     
-    def query(self, remote_node, query_level, query_params, user=None):
+    def query(self, remote_node, query_level, query_params, user=None, query_obj=None):
         """
         Perform C-FIND query on a remote DICOM node.
         
@@ -201,19 +216,23 @@ class DicomQueryRetrieveService:
             query_level: Query level ('PATIENT', 'STUDY', 'SERIES', 'IMAGE')
             query_params: Dictionary of DICOM tags to query
             user: User who initiated the query (optional)
+            query_obj: optional pre-created DicomQuery row to execute against
+                (job-row contract: the web view creates the row and the DICOM
+                service poller executes it)
         
         Returns:
             DicomQuery instance
         """
-        # Create query record
-        query_obj = DicomQuery.objects.create(
-            query_id=uuid.uuid4(),
-            remote_node=remote_node,
-            query_level=query_level,
-            query_parameters=query_params,
-            initiated_by=user,
-            status='pending'
-        )
+        # Create query record (unless a pre-created row was provided)
+        if query_obj is None:
+            query_obj = DicomQuery.objects.create(
+                query_id=uuid.uuid4(),
+                remote_node=remote_node,
+                query_level=query_level,
+                query_parameters=query_params,
+                initiated_by=user,
+                status='pending'
+            )
         
         try:
             logger.info(f"Starting C-FIND query {query_obj.query_id} on {remote_node.name}")
@@ -267,7 +286,7 @@ class DicomQueryRetrieveService:
             query_obj.mark_failed(str(e))
             raise
     
-    def retrieve_move(self, remote_node, study_uid, series_uid=None, user=None):
+    def retrieve_move(self, remote_node, study_uid, series_uid=None, user=None, job=None):
         """
         Retrieve DICOM data using C-MOVE.
         
@@ -276,6 +295,9 @@ class DicomQueryRetrieveService:
             study_uid: Study Instance UID to retrieve
             series_uid: Series Instance UID (optional, for series-level retrieve)
             user: User who initiated the retrieve (optional)
+            job: optional pre-created DicomRetrieveJob row to execute against
+                (job-row contract: the web view creates the row and the DICOM
+                service poller executes it)
         
         Returns:
             DicomRetrieveJob instance
@@ -286,17 +308,18 @@ class DicomQueryRetrieveService:
         else:
             retrieve_level = 'STUDY'
         
-        # Create retrieve job
-        job = DicomRetrieveJob.objects.create(
-            job_id=uuid.uuid4(),
-            remote_node=remote_node,
-            retrieve_method='C-MOVE',
-            retrieve_level=retrieve_level,
-            study_instance_uid=study_uid,
-            series_instance_uid=series_uid or '',
-            initiated_by=user,
-            status='pending'
-        )
+        # Create retrieve job (unless a pre-created row was provided)
+        if job is None:
+            job = DicomRetrieveJob.objects.create(
+                job_id=uuid.uuid4(),
+                remote_node=remote_node,
+                retrieve_method='C-MOVE',
+                retrieve_level=retrieve_level,
+                study_instance_uid=study_uid,
+                series_instance_uid=series_uid or '',
+                initiated_by=user,
+                status='pending'
+            )
         
         try:
             logger.info(f"Starting C-MOVE retrieve job {job.job_id}")
@@ -404,7 +427,7 @@ class DicomQueryRetrieveService:
             job.mark_failed(str(e))
             raise
     
-    def retrieve_get(self, remote_node, study_uid, series_uid=None, user=None):
+    def retrieve_get(self, remote_node, study_uid, series_uid=None, user=None, job=None):
         """
         Retrieve DICOM data using C-GET.
         
@@ -413,6 +436,9 @@ class DicomQueryRetrieveService:
             study_uid: Study Instance UID to retrieve
             series_uid: Series Instance UID (optional, for series-level retrieve)
             user: User who initiated the retrieve (optional)
+            job: optional pre-created DicomRetrieveJob row to execute against
+                (job-row contract: the web view creates the row and the DICOM
+                service poller executes it)
         
         Returns:
             DicomRetrieveJob instance
@@ -423,17 +449,18 @@ class DicomQueryRetrieveService:
         else:
             retrieve_level = 'STUDY'
         
-        # Create retrieve job
-        job = DicomRetrieveJob.objects.create(
-            job_id=uuid.uuid4(),
-            remote_node=remote_node,
-            retrieve_method='C-GET',
-            retrieve_level=retrieve_level,
-            study_instance_uid=study_uid,
-            series_instance_uid=series_uid or '',
-            initiated_by=user,
-            status='pending'
-        )
+        # Create retrieve job (unless a pre-created row was provided)
+        if job is None:
+            job = DicomRetrieveJob.objects.create(
+                job_id=uuid.uuid4(),
+                remote_node=remote_node,
+                retrieve_method='C-GET',
+                retrieve_level=retrieve_level,
+                study_instance_uid=study_uid,
+                series_instance_uid=series_uid or '',
+                initiated_by=user,
+                status='pending'
+            )
         
         try:
             logger.info(f"Starting C-GET retrieve job {job.job_id}")

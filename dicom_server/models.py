@@ -1580,6 +1580,7 @@ class DicomPushJob(models.Model):
     job_id = models.UUIDField(
         unique=True,
         editable=False,
+        default=uuid.uuid4,
         help_text="Unique identifier for this push job"
     )
     remote_node = models.ForeignKey(
@@ -1735,6 +1736,18 @@ class DicomConnectionTest(models.Model):
     )
     checked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    # Job claiming (the poller claims this row like any other job)
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the DICOM service worker claimed this test (refreshed while running as a liveness heartbeat)"
+    )
+    worker_id = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Identifier of the worker that claimed this test (hostname + thread id)"
+    )
     
     class Meta:
         ordering = ['-created_at']

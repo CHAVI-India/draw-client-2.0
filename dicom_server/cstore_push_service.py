@@ -17,7 +17,7 @@ from dicom_handler.utils.safe_paths import validate_stored_path
 logger = logging.getLogger(__name__)
 
 
-def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
+def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job=None):
     """
     Send DICOM files to a remote node via C-STORE.
     
@@ -25,6 +25,9 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
         remote_node: RemoteDicomNode instance
         file_paths: List of file paths to send
         calling_ae_title: Optional AE title to use (defaults to server config)
+        job: optional DicomPushJob row to report progress on (job-row
+            contract: the web view creates the row and the DICOM service
+            poller executes the push and updates the row per file)
     
     Returns:
         dict: Results with success/failure counts and details
@@ -40,14 +43,46 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
         'error_message': None
     }
     
+    def _report(sent=0, failed=0):
+        """Push per-file progress onto the job row (never fatal)."""
+        if job is not None and (sent or failed):
+            try:
+                job.update_progress(sent=sent, failed=failed)
+            except Exception:
+                logger.warning("Could not update push job progress", exc_info=True)
+    
+    def _finalize():
+        """Finalize the job row from the accumulated results."""
+        if job is None:
+            return
+        try:
+            if results['sent_count'] == 0 and results['failed_count'] == 0 and results['error_message']:
+                job.mark_failed(results['error_message'])
+            else:
+                job.mark_completed()
+                if results['error_message'] and job.error_message != results['error_message']:
+                    job.error_message = results['error_message']
+                    job.save(update_fields=['error_message'])
+        except Exception:
+            logger.warning("Could not finalize push job row", exc_info=True)
+    
+    if job is not None:
+        try:
+            job.total_files = len(file_paths)
+            job.save(update_fields=['total_files'])
+        except Exception:
+            logger.warning("Could not set push job total_files", exc_info=True)
+    
     try:
         # Validate remote node configuration
         if not remote_node.host or not remote_node.port:
             results['error_message'] = "Remote node missing host or port configuration"
+            _finalize()
             return results
         
         if not remote_node.incoming_ae_title:
             results['error_message'] = "Remote node missing AE title configuration"
+            _finalize()
             return results
         
         # Get our AE title
@@ -84,6 +119,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
         if not assoc.is_established:
             results['error_message'] = f"Failed to establish association with {remote_node.name}"
             logger.error(results['error_message'])
+            _finalize()
             return results
         
         logger.info(f"Association established with {remote_node.name}")
@@ -100,6 +136,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
                 file_result['error'] = "Invalid file path"
                 results['failed_count'] += 1
                 results['details'].append(file_result)
+                _report(failed=1)
                 continue
             
             try:
@@ -107,6 +144,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
                     file_result['error'] = "File not found"
                     results['failed_count'] += 1
                     results['details'].append(file_result)
+                    _report(failed=1)
                     continue
                 
                 # Read DICOM file
@@ -119,6 +157,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
                     file_result['success'] = True
                     results['sent_count'] += 1
                     logger.debug(f"Successfully sent: {mask_sensitive_data(file_path, 'file_path')}")
+                    _report(sent=1)
                     
                     # Log transaction
                     _log_cstore_transaction(
@@ -133,6 +172,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
                     file_result['error'] = f"C-STORE failed with status: {status_code}"
                     results['failed_count'] += 1
                     logger.warning(f"Failed to send {mask_sensitive_data(file_path, 'file_path')}: {file_result['error']}")
+                    _report(failed=1)
                     
                     # Log failed transaction
                     _log_cstore_transaction(
@@ -148,6 +188,7 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
                 file_result['error'] = 'File transfer failed'
                 results['failed_count'] += 1
                 logger.error("Error sending DICOM file in C-STORE push", exc_info=True)
+                _report(failed=1)
             
             results['details'].append(file_result)
         
@@ -168,10 +209,12 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None):
         results['error_message'] = 'C-STORE push failed'
         logger.error("C-STORE push failed", exc_info=True)
     
+    _finalize()
+    
     return results
 
 
-def send_files_to_node(remote_node, file_paths, calling_ae_title=None):
+def send_files_to_node(remote_node, file_paths, calling_ae_title=None, job=None):
     """
     Alias for send_dicom_files_to_node for consistency.
     
@@ -179,14 +222,15 @@ def send_files_to_node(remote_node, file_paths, calling_ae_title=None):
         remote_node: RemoteDicomNode instance
         file_paths: List of file paths to send
         calling_ae_title: Optional AE title to use
+        job: optional DicomPushJob row to report progress on
     
     Returns:
         dict: Results with success/failure counts
     """
-    return send_dicom_files_to_node(remote_node, file_paths, calling_ae_title)
+    return send_dicom_files_to_node(remote_node, file_paths, calling_ae_title, job=job)
 
 
-def send_series_to_node(remote_node, series_instance_uids, calling_ae_title=None):
+def send_series_to_node(remote_node, series_instance_uids, calling_ae_title=None, job=None):
     """
     Send entire DICOM series to a remote node.
     
@@ -225,6 +269,11 @@ def send_series_to_node(remote_node, series_instance_uids, calling_ae_title=None
                 file_paths.append(safe_path)
     
     if not file_paths:
+        if job is not None:
+            try:
+                job.mark_failed('No files found for specified series')
+            except Exception:
+                logger.warning("Could not finalize push job row", exc_info=True)
         return {
             'success': False,
             'total_files': 0,
@@ -234,7 +283,7 @@ def send_series_to_node(remote_node, series_instance_uids, calling_ae_title=None
             'error_message': 'No files found for specified series'
         }
     
-    return send_dicom_files_to_node(remote_node, file_paths, calling_ae_title)
+    return send_dicom_files_to_node(remote_node, file_paths, calling_ae_title, job=job)
 
 
 def _log_cstore_transaction(calling_ae, remote_node, dataset, file_path, status, error_message=None):
