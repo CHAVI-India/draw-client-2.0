@@ -6,6 +6,7 @@ Handles async database operations to avoid blocking DICOM transfers.
 from celery import shared_task
 from celery.schedules import crontab
 from django.utils import timezone
+from datetime import timedelta
 import logging
 
 logger = logging.getLogger(__name__)
@@ -180,3 +181,60 @@ def check_storage_limits_periodic():
     except Exception as e:
         logger.error(f"[STORAGE CHECK] Failed: {str(e)}", exc_info=True)
         raise
+
+
+# Job-history retention (plan §4.13). Terminal-status job rows accumulate
+# without bound (query results, retrieve jobs, push jobs, connection tests);
+# this beat task prunes them daily. Only terminal rows are touched — the
+# poller's stale-claim logic owns pending/in_progress rows.
+@shared_task(ignore_result=True)
+def cleanup_expired_job_rows():
+    """
+    Delete job-history rows in terminal status older than the retention
+    window (DICOM_JOB_RETENTION_DAYS, default 90).
+
+    Batched per-model deletes (no per-row ORM churn). Never touches
+    DicomServerConfig, RemoteDicomNode, DicomServiceStatus, or the
+    Patient/Study/Series/Instance tables.
+    """
+    import os
+    from .models import (
+        DicomConnectionTest,
+        DicomPushJob,
+        DicomQuery,
+        DicomRetrieveJob,
+    )
+
+    try:
+        retention_days = int(os.getenv('DICOM_JOB_RETENTION_DAYS', '90'))
+    except ValueError:
+        logger.warning('Invalid DICOM_JOB_RETENTION_DAYS; using 90')
+        retention_days = 90
+
+    cutoff = timezone.now() - timedelta(days=retention_days)
+
+    # Terminal status per model (only these are eligible for deletion).
+    terminal = {
+        DicomQuery: ['completed', 'failed', 'cancelled'],
+        DicomRetrieveJob: ['completed', 'partial', 'failed', 'cancelled'],
+        DicomPushJob: ['completed', 'partial', 'failed'],
+        DicomConnectionTest: ['success', 'failed'],
+    }
+
+    deleted = {}
+    for model, statuses in terminal.items():
+        qs = model.objects.filter(status__in=statuses)
+        # Older-than on the model's created/started timestamp.
+        if hasattr(model, 'completed_at'):
+            qs = qs.filter(completed_at__lt=cutoff, completed_at__isnull=False)
+        elif hasattr(model, 'checked_at'):
+            qs = qs.filter(checked_at__lt=cutoff, checked_at__isnull=False)
+        else:
+            qs = qs.filter(initiated_at__lt=cutoff)
+        deleted[model.__name__] = qs.delete()[0]
+
+    logger.info(
+        f"[JOB RETENTION] Pruned terminal job rows older than "
+        f"{retention_days} days: {deleted}"
+    )
+    return deleted

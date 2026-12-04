@@ -63,6 +63,13 @@ app.conf.beat_schedule = {
         'schedule': 600.0,  # 10 minutes in seconds
         'options': {'expires': 300}  # Expire if not run within 5 minutes
     },
+    # Prune terminal-status job-history rows older than the retention window
+    # (DICOM_JOB_RETENTION_DAYS, default 90) — plan §4.13.
+    'cleanup-expired-dicom-job-rows-daily': {
+        'task': 'dicom_server.tasks.cleanup_expired_job_rows',
+        'schedule': crontab(hour=2, minute=30),  # daily at 02:30
+        'options': {'expires': 3600},
+    },
 }
 
 
