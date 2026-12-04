@@ -2,7 +2,11 @@
 Views for DICOM Query/Retrieve functionality.
 """
 
+import json
 import logging
+import os
+import uuid
+
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
@@ -11,13 +15,14 @@ from django.views.decorators.http import require_http_methods
 from django.db.models import Q
 
 from .models import (
+    DicomConnectionTest,
+    DicomPushJob,
     RemoteDicomNode,
     DicomQuery,
     DicomQueryResult,
     DicomRetrieveJob
 )
 from .forms_qr import RemoteDicomNodeForm, DicomQueryForm
-from .query_retrieve_service import get_qr_service_instance
 from dicom_handler.utils.safe_paths import validate_stored_path
 
 logger = logging.getLogger(__name__)
@@ -122,24 +127,34 @@ def remote_node_delete(request, node_id):
 @login_required
 @require_http_methods(["POST"])
 def remote_node_test(request, node_id):
-    """Test connection to a remote DICOM node."""
+    """Queue a connection test (C-ECHO) for a remote DICOM node.
+
+    The web thread only creates the row; the standalone DICOM service
+    poller claims and executes it. The UI polls `connection_test_status`
+    for the outcome.
+    """
     node = get_object_or_404(RemoteDicomNode, pk=node_id)
     
-    try:
-        qr_service = get_qr_service_instance()
-        success, message = qr_service.test_connection(node)
-        
-        return JsonResponse({
-            'success': success,
-            'message': message,
-            'last_connection': node.last_successful_connection.isoformat() if node.last_successful_connection else None
-        })
-    except Exception as e:
-        logger.error(f"Error testing connection to {node.name}: {str(e)}")
-        return JsonResponse({
-            'success': False,
-            'message': 'An error occurred while testing the connection'
-        }, status=500)
+    test = DicomConnectionTest.objects.create(node=node)
+    
+    return JsonResponse({
+        'success': True,
+        'test_id': str(test.pk),
+        'status': test.status,
+        'message': 'Connection test queued',
+    })
+
+
+@login_required
+def connection_test_status(request, test_id):
+    """Get status of a queued connection test (AJAX polling)."""
+    test = get_object_or_404(DicomConnectionTest, pk=test_id)
+    
+    return JsonResponse({
+        'status': test.status,
+        'message': test.message,
+        'checked_at': test.checked_at.isoformat() if test.checked_at else None,
+    })
 
 
 # ============================================================================
@@ -177,28 +192,26 @@ def query_interface(request):
                 pass
         
         if form.is_valid():
-            try:
-                qr_service = get_qr_service_instance()
-                query_level = form.cleaned_data['query_level']
-                query_params = form.get_query_params()
-                
-                # Perform query
-                query_obj = qr_service.query(
-                    selected_node,
-                    query_level,
-                    query_params,
-                    user=request.user
-                )
-                
-                messages.success(
-                    request,
-                    f'Query completed: {query_obj.results_count} results found in {query_obj.duration_seconds:.2f}s'
-                )
-                return redirect('dicom_server:query_results', query_id=query_obj.query_id)
-                
-            except Exception as e:
-                logger.error(f"Query failed: {str(e)}")
-                messages.error(request, f'Query failed: {str(e)}')
+            query_level = form.cleaned_data['query_level']
+            query_params = form.get_query_params()
+            
+            # The web thread only creates the job row; the standalone DICOM
+            # service poller claims it and runs the C-FIND (§4.4 job-row
+            # contract). The results page polls `query_status` until done.
+            query_obj = DicomQuery.objects.create(
+                query_id=uuid.uuid4(),
+                remote_node=selected_node,
+                query_level=query_level,
+                query_parameters=query_params,
+                initiated_by=request.user,
+                status='pending',
+            )
+            
+            messages.info(
+                request,
+                f'Query queued on {selected_node.name} — waiting for the DICOM service to run it…'
+            )
+            return redirect('dicom_server:query_results', query_id=query_obj.query_id)
     else:
         form = DicomQueryForm()
     
@@ -216,7 +229,6 @@ def query_results(request, query_id):
     """Display query results."""
     query = get_object_or_404(DicomQuery, query_id=query_id)
     results = query.results.all()
-    
     # Pagination
     from django.core.paginator import Paginator
     paginator = Paginator(results, 50)  # Show 50 results per page
@@ -229,6 +241,24 @@ def query_results(request, query_id):
         'page_title': f'Query Results - {query.remote_node.name}',
     }
     return render(request, 'dicom_server/qr/query_results.html', context)
+
+
+@login_required
+def query_status(request, query_id):
+    """Get status of a queued query (AJAX polling).
+
+    The standalone DICOM service poller executes the row and writes the
+    terminal status; this endpoint only reads it.
+    """
+    query = get_object_or_404(DicomQuery, query_id=query_id)
+    
+    return JsonResponse({
+        'status': query.status,
+        'results_count': query.results_count,
+        'error_message': query.error_message,
+        'duration_seconds': query.duration_seconds,
+        'completed_at': query.completed_at.isoformat() if query.completed_at else None,
+    })
 
 
 @login_required
@@ -262,11 +292,15 @@ def query_history(request):
 @login_required
 @require_http_methods(["POST"])
 def retrieve_study(request, result_id):
-    """Initiate retrieve operation for a study."""
+    """Initiate retrieve operation for a study.
+
+    Creates the DicomRetrieveJob row (pending) and returns the job id
+    immediately; the standalone DICOM service poller claims and executes
+    it. The UI polls `retrieve_job_status` for progress.
+    """
     result = get_object_or_404(DicomQueryResult, pk=result_id)
     
     try:
-        qr_service = get_qr_service_instance()
         remote_node = result.query.remote_node
         
         # Determine retrieve method
@@ -280,42 +314,41 @@ def retrieve_study(request, result_id):
                 'message': 'Remote node does not support retrieve operations'
             }, status=400)
         
-        # Initiate retrieve
-        if retrieve_method == 'move':
-            job = qr_service.retrieve_move(
-                remote_node,
-                result.study_instance_uid,
-                user=request.user
-            )
-        else:
-            job = qr_service.retrieve_get(
-                remote_node,
-                result.study_instance_uid,
-                user=request.user
-            )
-        
-        # Link job to query result
-        job.query_result = result
-        job.save()
+        job = DicomRetrieveJob.objects.create(
+            job_id=uuid.uuid4(),
+            remote_node=remote_node,
+            retrieve_method='C-MOVE' if retrieve_method == 'move' else 'C-GET',
+            retrieve_level='STUDY',
+            study_instance_uid=result.study_instance_uid,
+            series_instance_uid=result.series_instance_uid or '',
+            query_result=result,
+            initiated_by=request.user,
+            status='pending',
+        )
         
         return JsonResponse({
             'success': True,
-            'message': f'Retrieve job initiated ({retrieve_method.upper()})',
+            'message': f'Retrieve job queued ({job.retrieve_method})',
             'job_id': str(job.job_id)
         })
         
     except Exception as e:
-        logger.error(f"Retrieve failed: {str(e)}")
+        logger.error(f"Retrieve job creation failed: {str(e)}")
         return JsonResponse({
             'success': False,
-            'message': 'An error occurred during the retrieve operation'
+            'message': 'An error occurred while queuing the retrieve operation'
         }, status=500)
 
 
 @login_required
 @require_http_methods(["POST"])
 def retrieve_series(request, result_id):
-    """Initiate retrieve operation for a series."""
+    """Initiate retrieve operation for a series.
+
+    Creates the DicomRetrieveJob row (pending) and returns the job id
+    immediately; the standalone DICOM service poller claims and executes
+    it. The UI polls `retrieve_job_status` for progress.
+    """
     result = get_object_or_404(DicomQueryResult, pk=result_id)
     
     if not result.series_instance_uid:
@@ -325,7 +358,6 @@ def retrieve_series(request, result_id):
         }, status=400)
     
     try:
-        qr_service = get_qr_service_instance()
         remote_node = result.query.remote_node
         
         # Determine retrieve method
@@ -339,37 +371,29 @@ def retrieve_series(request, result_id):
                 'message': 'Remote node does not support retrieve operations'
             }, status=400)
         
-        # Initiate retrieve
-        if retrieve_method == 'move':
-            job = qr_service.retrieve_move(
-                remote_node,
-                result.study_instance_uid,
-                series_uid=result.series_instance_uid,
-                user=request.user
-            )
-        else:
-            job = qr_service.retrieve_get(
-                remote_node,
-                result.study_instance_uid,
-                series_uid=result.series_instance_uid,
-                user=request.user
-            )
-        
-        # Link job to query result
-        job.query_result = result
-        job.save()
+        job = DicomRetrieveJob.objects.create(
+            job_id=uuid.uuid4(),
+            remote_node=remote_node,
+            retrieve_method='C-MOVE' if retrieve_method == 'move' else 'C-GET',
+            retrieve_level='SERIES',
+            study_instance_uid=result.study_instance_uid,
+            series_instance_uid=result.series_instance_uid,
+            query_result=result,
+            initiated_by=request.user,
+            status='pending',
+        )
         
         return JsonResponse({
             'success': True,
-            'message': f'Retrieve job initiated ({retrieve_method.upper()})',
+            'message': f'Retrieve job queued ({job.retrieve_method})',
             'job_id': str(job.job_id)
         })
         
     except Exception as e:
-        logger.error(f"Retrieve failed: {str(e)}")
+        logger.error(f"Retrieve job creation failed: {str(e)}")
         return JsonResponse({
             'success': False,
-            'message': 'An error occurred during the retrieve operation'
+            'message': 'An error occurred while queuing the retrieve operation'
         }, status=500)
 
 
@@ -458,10 +482,14 @@ def cstore_push_interface(request, node_id):
 @login_required
 @require_http_methods(["POST"])
 def cstore_push_send(request, node_id):
-    """Send selected series to a remote node via C-STORE."""
-    from .cstore_push_service import send_series_to_node, send_files_to_node
-    import json
-    import os
+    """Queue a C-STORE push to a remote node.
+
+    Validates the selection (files must exist on the shared volume so the
+    DICOM service container can read them), then creates a DicomPushJob row
+    and returns its id immediately. The standalone DICOM service poller
+    claims and executes the push; the UI polls `push_job_status`.
+    """
+    from dicom_handler.models import DICOMSeries, DICOMInstance, RTStructureFileImport
     
     node = get_object_or_404(RemoteDicomNode, pk=node_id)
     
@@ -471,9 +499,7 @@ def cstore_push_send(request, node_id):
         
         # Check if this is a selective export (new format) or full series export (old format)
         if 'selections' in data:
-            # Selective export - handle images and RT structures separately
-            from dicom_handler.models import DICOMSeries, DICOMInstance, RTStructureFileImport
-            
+            # Selective export - resolve image + RT structure selections to file paths
             selections = data.get('selections', [])
             if not selections:
                 return JsonResponse({
@@ -520,11 +546,16 @@ def cstore_push_send(request, node_id):
                     'message': 'No files found for selected items'
                 }, status=400)
             
-            # Send files using the file-based function
-            result = send_files_to_node(node, file_paths)
+            job = DicomPushJob.objects.create(
+                remote_node=node,
+                selected_file_paths=file_paths,
+                initiated_by=request.user,
+                status='pending',
+            )
             
         else:
-            # Full series export (old format)
+            # Full series export (old format) — the poller resolves the
+            # series to files at execution time.
             series_uids = data.get('series_uids', [])
             
             if not series_uids:
@@ -533,24 +564,19 @@ def cstore_push_send(request, node_id):
                     'message': 'No series selected'
                 }, status=400)
             
-            # Send series to remote node
-            result = send_series_to_node(node, series_uids)
-        
-        if result['success']:
-            messages.success(
-                request,
-                f"Successfully sent {result['sent_count']}/{result['total_files']} files to {node.name}"
+            job = DicomPushJob.objects.create(
+                remote_node=node,
+                series_uids=series_uids,
+                include_rtstruct=bool(data.get('include_rtstruct', True)),
+                initiated_by=request.user,
+                status='pending',
             )
-        else:
-            if result['error_message']:
-                messages.error(request, f"C-STORE push failed: {result['error_message']}")
-            else:
-                messages.warning(
-                    request,
-                    f"Partial success: {result['sent_count']}/{result['total_files']} files sent"
-                )
         
-        return JsonResponse(result)
+        return JsonResponse({
+            'success': True,
+            'job_id': str(job.job_id),
+            'message': f'Push job queued to {node.name}',
+        })
         
     except json.JSONDecodeError:
         return JsonResponse({
@@ -558,11 +584,26 @@ def cstore_push_send(request, node_id):
             'message': 'Invalid request data'
         }, status=400)
     except Exception as e:
-        logger.error(f"C-STORE push failed: {str(e)}")
+        logger.error(f"C-STORE push job creation failed: {str(e)}")
         return JsonResponse({
             'success': False,
-            'message': 'An error occurred during C-STORE push'
+            'message': 'An error occurred while queuing the C-STORE push'
         }, status=500)
+
+
+@login_required
+def push_job_status(request, job_id):
+    """Get status of a C-STORE push job (AJAX polling)."""
+    job = get_object_or_404(DicomPushJob, job_id=job_id)
+    
+    return JsonResponse({
+        'status': job.status,
+        'progress_percent': job.progress_percent,
+        'total_files': job.total_files,
+        'sent_files': job.sent_files,
+        'failed_files': job.failed_files,
+        'error_message': job.error_message,
+    })
 
 
 @login_required

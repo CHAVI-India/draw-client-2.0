@@ -772,6 +772,20 @@ class DicomServiceStatus(models.Model):
         return 0
     
     @property
+    def is_heartbeat_fresh(self):
+        """
+        True if the standalone DICOM service has sent a liveness heartbeat
+        within the last 5 minutes. A running service that misses this window
+        is considered stale (its process likely died without cleanup).
+        
+        Before the standalone service existed there is no heartbeat field
+        value, in which case the flag is True (no liveness data available).
+        """
+        if not self.last_heartbeat_at:
+            return True
+        return (timezone.now() - self.last_heartbeat_at).total_seconds() <= 300
+    
+    @property
     def uptime_formatted(self):
         """
         Return formatted uptime string.

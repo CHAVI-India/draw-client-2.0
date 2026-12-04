@@ -51,9 +51,21 @@ class DicomQueryRetrieveService:
     """
     
     def __init__(self):
-        """Initialize the Query/Retrieve service."""
-        self.ae = None
-        self._initialize_ae()
+        """Initialize the Query/Retrieve service.
+
+        The Application Entity is created lazily on first use so that a
+        long-lived service instance (poller) never carries a stale AE,
+        and construction is skipped entirely when the service is only
+        used for its non-network helpers.
+        """
+        self._ae = None
+    
+    @property
+    def ae(self):
+        """Lazily-built Application Entity (one per process/instance)."""
+        if self._ae is None:
+            self._initialize_ae()
+        return self._ae
     
     def _initialize_ae(self):
         """Initialize the Application Entity for SCU operations."""
@@ -65,7 +77,7 @@ class DicomQueryRetrieveService:
             ae_title = 'DRAW_SCU'
             logger.warning("DicomServerConfig not found, using default AE title: DRAW_SCU")
         
-        self.ae = AE(ae_title=ae_title)
+        self._ae = AE(ae_title=ae_title)
         
         # Define transfer syntaxes to use for all presentation contexts
         # Use standard uncompressed transfer syntaxes for Q/R operations

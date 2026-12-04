@@ -26,7 +26,11 @@ urlpatterns = [
     # Query Interface
     path('qr/query/', views_qr.query_interface, name='query_interface'),
     path('qr/query/<uuid:query_id>/results/', views_qr.query_results, name='query_results'),
+    path('qr/query/<uuid:query_id>/status/', views_qr.query_status, name='query_status'),
     path('qr/query/history/', views_qr.query_history, name='query_history'),
+    
+    # Connection tests (queued C-ECHO, executed by the DICOM service poller)
+    path('qr/connection-tests/<int:test_id>/status/', views_qr.connection_test_status, name='connection_test_status'),
     
     # Retrieve Operations
     path('qr/retrieve/study/<int:result_id>/', views_qr.retrieve_study, name='retrieve_study'),
@@ -38,4 +42,5 @@ urlpatterns = [
     path('qr/nodes/<int:node_id>/send/', views_qr.cstore_push_interface, name='cstore_push_interface'),
     path('qr/nodes/<int:node_id>/send/execute/', views_qr.cstore_push_send, name='cstore_push_send'),
     path('qr/nodes/<int:node_id>/test-cstore/', views_qr.cstore_test_connection, name='cstore_test_connection'),
+    path('qr/push/jobs/<uuid:job_id>/status/', views_qr.push_job_status, name='push_job_status'),
 ]

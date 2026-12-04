@@ -17,6 +17,51 @@ from dicom_handler.utils.safe_paths import validate_stored_path
 logger = logging.getLogger(__name__)
 
 
+def _sop_class_uids_for_files(file_paths):
+    """
+    Collect the set of SOP Class UIDs present in the given files by
+    reading each file's header only (no pixel data).
+
+    Used to request only the presentation contexts the transfer actually
+    needs instead of all ~120 storage contexts (F12: storescu
+    --required-contexts guidance; some peers limit accepted contexts).
+    Unreadable files are skipped — they will surface as failures in the
+    send loop anyway.
+    """
+    sop_class_uids = set()
+    for raw_path in file_paths:
+        safe_path = validate_stored_path(raw_path)
+        if not safe_path or not os.path.exists(safe_path):
+            continue
+        try:
+            ds = dcmread(safe_path, stop_before_pixel_data=True)
+            sop_class = getattr(ds, 'SOPClassUID', None)
+            if sop_class:
+                sop_class_uids.add(sop_class)
+        except Exception:
+            logger.debug("Could not read header of %s for context selection",
+                         mask_sensitive_data(raw_path, 'file_path'), exc_info=True)
+    return sop_class_uids
+
+
+def _required_storage_contexts(file_paths):
+    """
+    Presentation contexts covering exactly the SOP classes of `file_paths`.
+
+    Falls back to the full StoragePresentationContexts list when no SOP
+    class could be determined, so a malformed selection still behaves as
+    before rather than failing association.
+    """
+    sop_class_uids = _sop_class_uids_for_files(file_paths)
+    if not sop_class_uids:
+        return list(StoragePresentationContexts)
+    contexts = [
+        context for context in StoragePresentationContexts
+        if context.abstract_syntax in sop_class_uids
+    ]
+    return contexts or list(StoragePresentationContexts)
+
+
 def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job=None):
     """
     Send DICOM files to a remote node via C-STORE.
@@ -96,11 +141,11 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job
         logger.info(f"Initiating C-STORE push to {remote_node.name} ({remote_node.incoming_ae_title}@{remote_node.host}:{remote_node.port})")
         logger.info(f"Sending {len(file_paths)} files as {calling_ae_title}")
         
-        # Create Application Entity for sending
-        # Use StoragePresentationContexts instead of AllStoragePresentationContexts
-        # to stay within the 128 presentation context limit
+        # Create Application Entity for sending.
+        # Request only the presentation contexts required by the selected
+        # files' SOP classes instead of all ~120 storage contexts (F12).
         ae = AE(ae_title=calling_ae_title)
-        ae.requested_contexts = StoragePresentationContexts
+        ae.requested_contexts = _required_storage_contexts(file_paths)
         
         # Set network timeout from remote node configuration (default 30 seconds)
         ae.network_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30

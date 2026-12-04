@@ -154,33 +154,26 @@ def transaction_log(request):
 @login_required
 def service_control(request):
     """
-    Start/stop/restart DICOM service.
+    Start/stop/restart DICOM service (deprecated).
+
+    The DICOM service is now a standalone process
+    (``python -m dicom_server.dicom_service``) supervised by the container
+    runtime / OS — it is always on and self-heals. Manual start/stop is
+    replaced by OS-level control:
+
+    * Docker:  ``docker compose restart dicom-scp``
+    * systemd: ``systemctl restart dicom-service``
+
+    The URL is kept (read-only) so old UI buttons/bookmarks get a clear
+    explanation instead of an error.
     """
-    from .service_manager import start_service, stop_service, restart_service
-    
     if request.method == 'POST':
-        action = request.POST.get('action')
-        
-        if action == 'start':
-            success, message = start_service()
-            if success:
-                messages.success(request, message)
-            else:
-                messages.error(request, message)
-                
-        elif action == 'stop':
-            success, message = stop_service()
-            if success:
-                messages.success(request, message)
-            else:
-                messages.error(request, message)
-                
-        elif action == 'restart':
-            success, message = restart_service()
-            if success:
-                messages.success(request, message)
-            else:
-                messages.error(request, message)
+        messages.info(
+            request,
+            "The DICOM service is now a standalone process and always runs. "
+            "To restart it: 'docker compose restart dicom-scp' (Docker) or "
+            "'systemctl restart dicom-service' (systemd)."
+        )
     
     return redirect('dicom_server:dashboard')
 
@@ -201,7 +194,8 @@ def service_status_api(request):
         thread.start()
     
     data = {
-        'is_running': service_status.is_running,
+        'is_running': service_status.is_running and service_status.is_heartbeat_fresh,
+        'is_running_stale': service_status.is_running and not service_status.is_heartbeat_fresh,
         'uptime': service_status.uptime_formatted,
         'active_connections': service_status.active_connections,
         'total_connections': service_status.total_connections,
