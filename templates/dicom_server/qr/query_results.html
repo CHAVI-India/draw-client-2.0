@@ -11,9 +11,15 @@
             <div>
                 <h1 class="text-3xl font-bold text-gray-900 mb-2">Query Results</h1>
                 <p class="text-gray-600">
-                    Found {{ query.results_count }} results from {{ query.remote_node.name }}
-                    {% if query.duration_seconds %}
-                        in {{ query.duration_seconds|floatformat:2 }}s
+                    {% if query.status == 'failed' %}
+                        Query to {{ query.remote_node.name }} failed
+                    {% elif query.status == 'pending' or query.status == 'in_progress' %}
+                        Query to {{ query.remote_node.name }} is queued/running…
+                    {% else %}
+                        Found {{ query.results_count }} results from {{ query.remote_node.name }}
+                        {% if query.duration_seconds %}
+                            in {{ query.duration_seconds|floatformat:2 }}s
+                        {% endif %}
                     {% endif %}
                 </p>
             </div>
@@ -46,7 +52,13 @@
             </div>
             <div>
                 <p class="text-sm text-gray-600">Status</p>
-                <span class="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded">{{ query.get_status_display }}</span>
+                {% if query.status == 'completed' %}
+                    <span class="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded">{{ query.get_status_display }}</span>
+                {% elif query.status == 'failed' %}
+                    <span class="px-2 py-1 text-xs font-medium bg-red-100 text-red-800 rounded">{{ query.get_status_display }}</span>
+                {% else %}
+                    <span class="px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded">{{ query.get_status_display }}</span>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -64,6 +76,14 @@
                     <p class="text-sm">This page updates automatically when it finishes.</p>
                 </div>
             </div>
+        </div>
+    {% elif query.status == 'failed' %}
+        <div class="mb-6 p-4 bg-red-50 border border-red-200 text-red-800 rounded-lg">
+            <p class="font-medium">Query failed</p>
+            {% if query.error_message %}
+                <p class="text-sm mt-1 font-mono">{{ query.error_message }}</p>
+            {% endif %}
+            <p class="text-sm mt-2">If the error is a C-FIND abort immediately after the request was sent, the remote node rejected this AE title — for an Orthanc remote, the calling AE must be listed in its <code>DicomModalities</code> configuration (or <code>DicomAlwaysAllowFind</code> must be enabled). See the troubleshooting section of <code>dicom_server/QUERY_RETRIEVE_SETUP.md</code> in the deployment.</p>
         </div>
     {% endif %}
     {% if results %}

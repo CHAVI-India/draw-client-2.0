@@ -250,7 +250,7 @@ class Task2RbsReidentificationOrderTests(TestCase):
                         orig = str(ci.ReferencedSOPInstanceUID)
                         if orig in self.deid_map:
                             ci.ReferencedSOPInstanceUID = self.deid_map[orig]
-        ds.save_as(self.rtstruct_path, write_like_original=False)
+        ds.save_as(self.rtstruct_path, enforce_file_format=True)
 
         # Template whose additional-structures pipeline creates one empty ROI.
         from django.contrib.auth import get_user_model

@@ -137,7 +137,7 @@ def make_ct_file(path, patient_id, study_uid, series_uid, sop_uid,
     ds.PixelRepresentation = 0
     ds.PixelData = b'\x00\x01' * (4 * 4)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    ds.save_as(path, write_like_original=False)
+    ds.save_as(path,  enforce_file_format=True)
     return str(path)
 
 

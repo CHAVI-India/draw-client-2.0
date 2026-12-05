@@ -130,6 +130,30 @@ class DicomPageSmokeTest(TestCase):
             self.get('dicom_server:query_status',
                      query_id=uuid.uuid4()), 'query status (missing)')
 
+    def test_query_results_failed_state(self):
+        """A failed query must render its error message, not a misleading
+        'Found 0 results' header with a green badge."""
+        from dicom_server.models import DicomQuery
+        row = DicomQuery.objects.create(
+            query_id=uuid.uuid4(),
+            remote_node=self.node,
+            query_level='STUDY',
+            query_parameters={'PatientID': '*'},
+            status='failed',
+            error_message='C-FIND aborted: the peer closed the association '
+                          'or sent an invalid response (0 result(s) '
+                          'received before the abort)',
+        )
+        r = self.get('dicom_server:query_results', query_id=row.query_id)
+        self.assertEqual(r.status_code, 200)
+        content = r.content.decode()
+        self.assertIn('Query to Smoke Node failed', content)
+        self.assertIn('C-FIND aborted', content)
+        self.assertIn('Query failed', content)
+        # the failed badge must not be the green one
+        self.assertIn('bg-red-100 text-red-800', content)
+        self.assertNotIn('Found 0 results from', content)
+
     def test_retrieve_jobs(self):
         self.assert_no_server_error(
             self.get('dicom_server:retrieve_jobs'), 'retrieve jobs')

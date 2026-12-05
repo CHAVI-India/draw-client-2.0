@@ -197,6 +197,35 @@ Retrieved DICOM files are stored in the configured storage directory and will be
 - Use wildcards for broader searches
 - Check remote node logs
 
+### "C-FIND aborted: the peer closed the association" right after the request is sent
+The association is **accepted** and the C-FIND-RQ is sent, then the remote
+immediately A-ABORTs (service log: `Association Aborted` a few ms after
+`Sending Find Request`). This is not a pynetdicom or query-content issue —
+reproduced with pynetdicom's own `findscu` reference client. The typical
+cause is a **modality allow-list on the remote**:
+
+- **Orthanc** (confirmed in the 1.12 source, `OrthancFindRequestHandler`):
+  the calling AE title must be listed in the remote's
+  `"DicomModalities"` configuration (e.g. `"DicomModalities": ["DRAW_SCP"]`),
+  or `"DicomAlwaysAllowFind": true` must be set — otherwise Orthanc rejects
+  the C-FIND with an A-ABORT. C-ECHO is **not** subject to this check, so a
+  passing connection test does **not** imply C-FIND will work. Fix it on the
+  Orthanc side (`orthanc.json`), then restart Orthanc. Note C-MOVE/C-GET are
+  subject to the analogous `DicomAlwaysAllowMove`/`DicomModalities` checks.
+- Any other QR SCP: check its access-control/modality configuration for the
+  same allow-list of calling AEs.
+
+Diagnosis recipe (neutral client, no application code involved):
+
+```bash
+# should print the studies (or at least a clean final status, not an abort)
+findscu <host> <port> -aec <remote AE> -aet <our calling AE> -S \
+    -k QueryRetrieveLevel=STUDY
+```
+
+If the same abort happens with `findscu`, the remote is rejecting this
+calling AE title — fix the remote's allow-list, not the query.
+
 ### Retrieve Issues
 - Ensure local DICOM server (SCP) is running
 - Verify move destination AE title matches local config

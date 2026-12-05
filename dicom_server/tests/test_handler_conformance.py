@@ -579,3 +579,36 @@ class CFindAbortStatusTest(TestCase):
                         query_obj=row)
         row.refresh_from_db()
         self.assertEqual(row.status, 'completed')
+
+
+class CFindQueryBuilderTest(TestCase):
+    """A C-FIND request must contain ONLY the attributes the user set.
+
+    The old _build_query_dataset stuffed ~9 empty-valued attributes into
+    every STUDY-level query (there is no "return tags" concept in C-FIND).
+    Orthanc 1.12 explicitly ignores empty constraints (and its C-FIND
+    handler rejects unknown-modality callers with an A-ABORT, 2026-12-05
+    production incident), but stricter peers need not tolerate empty keys.
+    """
+
+    def setUp(self):
+        DicomServerConfig.objects.filter(pk=1).delete()
+        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP')
+        from dicom_server.query_retrieve_service import (
+            DicomQueryRetrieveService)
+        self.svc = DicomQueryRetrieveService()
+
+    def test_study_level_sends_only_user_keys(self):
+        ds = self.svc._build_query_dataset(
+            'STUDY', {'PatientID': '*'})
+        tags = [e.tag for e in ds]
+        self.assertEqual(tags, [(0x0008, 0x0052), (0x0010, 0x0020)],
+                         'exactly QueryRetrieveLevel + the user key, '
+                         'nothing empty')
+        self.assertEqual(ds.PatientID, '*')
+
+    def test_empty_values_are_dropped(self):
+        ds = self.svc._build_query_dataset(
+            'PATIENT', {'PatientName': '', 'PatientID': '123'})
+        self.assertFalse(hasattr(ds, 'PatientName'))
+        self.assertEqual(ds.PatientID, '123')

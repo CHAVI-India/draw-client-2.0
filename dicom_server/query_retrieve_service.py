@@ -643,46 +643,23 @@ class DicomQueryRetrieveService:
     # Helper Methods
     
     def _build_query_dataset(self, query_level, query_params):
-        """Build DICOM dataset for C-FIND query."""
+        """Build DICOM dataset for C-FIND query.
+
+        Only attributes that actually have a value are included. C-FIND has
+        no "return tags" concept — the SCP returns the attributes supported
+        for the queried level — and empty-valued key attributes are at best
+        ignored (PS3.4 universal matching / Orthanc's explicit ignore) and at
+        worst rejected by stricter peers, so they must not be sent. (The old
+        version of this method stuffed ~9 empty attributes into every
+        STUDY-level query.)
+        """
         ds = Dataset()
         ds.QueryRetrieveLevel = query_level
         
-        # Add query parameters
+        # Add query parameters (only the attributes the user actually set)
         for tag, value in query_params.items():
-            setattr(ds, tag, value)
-        
-        # Add return tags based on query level
-        if query_level == 'PATIENT':
-            ds.PatientID = query_params.get('PatientID', '')
-            ds.PatientName = query_params.get('PatientName', '')
-            ds.PatientBirthDate = query_params.get('PatientBirthDate', '')
-            ds.PatientSex = query_params.get('PatientSex', '')
-        
-        elif query_level == 'STUDY':
-            ds.PatientID = query_params.get('PatientID', '')
-            ds.PatientName = query_params.get('PatientName', '')
-            ds.StudyInstanceUID = query_params.get('StudyInstanceUID', '')
-            ds.StudyDate = query_params.get('StudyDate', '')
-            ds.StudyTime = query_params.get('StudyTime', '')
-            ds.StudyDescription = query_params.get('StudyDescription', '')
-            ds.AccessionNumber = query_params.get('AccessionNumber', '')
-            ds.ModalitiesInStudy = query_params.get('ModalitiesInStudy', '')
-            ds.NumberOfStudyRelatedSeries = ''
-            ds.NumberOfStudyRelatedInstances = ''
-        
-        elif query_level == 'SERIES':
-            ds.StudyInstanceUID = query_params.get('StudyInstanceUID', '')
-            ds.SeriesInstanceUID = query_params.get('SeriesInstanceUID', '')
-            ds.Modality = query_params.get('Modality', '')
-            ds.SeriesNumber = query_params.get('SeriesNumber', '')
-            ds.SeriesDescription = query_params.get('SeriesDescription', '')
-            ds.NumberOfSeriesRelatedInstances = ''
-        
-        elif query_level == 'IMAGE':
-            ds.StudyInstanceUID = query_params.get('StudyInstanceUID', '')
-            ds.SeriesInstanceUID = query_params.get('SeriesInstanceUID', '')
-            ds.SOPInstanceUID = query_params.get('SOPInstanceUID', '')
-            ds.InstanceNumber = query_params.get('InstanceNumber', '')
+            if value not in (None, ''):
+                setattr(ds, tag, value)
         
         return ds
     

@@ -658,7 +658,7 @@ class PushContextNarrowingTest(TestCase):
         fm.TransferSyntaxUID = ExplicitVRLittleEndian
         ds.file_meta = fm
         path = os.path.join(self.temp_dir, f'{sop_uid}.dcm')
-        ds.save_as(path, write_like_original=False)
+        ds.save_as(path,  enforce_file_format=True)
         return path
 
     def test_push_contexts_use_configured_ts(self):
