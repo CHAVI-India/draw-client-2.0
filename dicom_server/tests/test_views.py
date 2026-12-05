@@ -335,3 +335,46 @@ class ServiceStatusAPITestCase(TestCase):
         
         data = response.json()
         self.assertIn('is_running', data)
+
+
+class RemoteNodeFormWarningTest(TestCase):
+    """Regression: the F15 C-MOVE reverse-direction warning used a
+    parenthesized {% if %} expression, which Django templates do not
+    support (TemplateSyntaxError: "Could not parse the remainder: '(not'")
+    — the add/edit node pages 500'd on every render. The condition now
+    lives in RemoteDicomNodeForm.cmove_reverse_incomplete."""
+
+    def test_add_page_renders(self):
+        """The add-remote-node page must render 200 (was: TemplateSyntaxError)."""
+        from django.contrib.auth.models import User
+        user = User.objects.create_user(username='admin', password='admin')
+        self.client.force_login(user)
+        response = self.client.get(reverse('dicom_server:remote_node_add'))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        # The live warning block is present but hidden on a fresh form
+        # (server-side initial state = form.cmove_reverse_incomplete = False).
+        self.assertIn('id="cmoveReverseWarning"', content)
+        self.assertIn('cmoveReverseWarning" class="text-xs text-yellow-700 mt-3 bg-yellow-50 border border-yellow-200 rounded p-2 hidden',
+                      content)
+
+    def _form(self, **extra):
+        from dicom_server.forms import RemoteDicomNodeForm
+        data = {'name': 'Test Node', 'host': 'pacs.example.com', 'port': '104'}
+        data.update(extra)
+        return RemoteDicomNodeForm(data)
+
+    def test_cmove_without_incoming_registration_warns(self):
+        self.assertTrue(self._form(supports_c_move='on').cmove_reverse_incomplete)
+
+    def test_cmove_with_incoming_registration_no_warning(self):
+        form = self._form(supports_c_move='on', allow_incoming='on',
+                          incoming_ae_title='DRAW_SCP')
+        self.assertFalse(form.cmove_reverse_incomplete)
+
+    def test_cmove_off_never_warns(self):
+        self.assertFalse(self._form().cmove_reverse_incomplete)
+
+    def test_unbound_form_never_warns(self):
+        from dicom_server.forms import RemoteDicomNodeForm
+        self.assertFalse(RemoteDicomNodeForm().cmove_reverse_incomplete)

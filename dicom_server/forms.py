@@ -220,6 +220,22 @@ class RemoteDicomNodeForm(forms.ModelForm):
             ae_title = ae_title.strip().upper()
         return ae_title
     
+    @property
+    def cmove_reverse_incomplete(self):
+        """F15 warning flag: C-MOVE is enabled on this node, but the
+        reverse direction (remote → us C-STORE) is not fully registered —
+        the node has no Incoming AE Title, or Allow Incoming C-STORE is
+        off. Rendered as a warning in the form template.
+
+        Computed here (not in the template) because Django's template
+        language cannot express ``A and (not B or not C)`` — ``{% if %}``
+        does not support parenthesized sub-expressions.
+        """
+        if not self['supports_c_move'].value():
+            return False
+        incoming_ae = (self['incoming_ae_title'].value() or '').strip()
+        return not incoming_ae or not self['allow_incoming'].value()
+    
     def clean_outgoing_ae_title(self):
         """Clean and normalize outgoing AE Title."""
         ae_title = self.cleaned_data.get('outgoing_ae_title', '')
