@@ -662,6 +662,89 @@ is to stop). And `c_move_handler._send_file_to_destination` is dead code left ov
 pre-F1 handler rewrite (it still uses `AllStoragePresentationContexts` — the >128-context
 anti-pattern F12 exists to avoid); delete it in the next touch of that file.
 
+**SOP-class / transfer-syntax cross-check (pii.services *Back to Basics* part 7,
+“SOP classes and transfer syntaxes”, <https://pii.services/basics/sop-classes-and-transfer-syntaxes/>,
+2026-12-05).** The guide's central point: a conformance statement must answer *which SOP
+classes, in which role (SCU/SCP), with which transfer syntaxes* — and a receiver accepts or
+rejects each SOP class and each presentation context separately. The current situation in
+our code, verified against `dicom_scp_service._configure_sop_classes` /
+`_configure_transfer_syntaxes`, the model defaults, and pynetdicom 3.0.4 internals
+(`negotiate_as_acceptor` + the `SCP_SCU_ROLES` LUT in `presentation.py`, `AE.associate` in
+`ae.py`):
+
+*SOP classes we accept (SCP role — inbound C-STORE etc. on our AE title):*
+- **All storage SOP classes** — whenever `enable_c_get` or `enable_c_move` is on (the
+  default), `AllStoragePresentationContexts` is added, so a receiver-side “SOP class not
+  supported” (result 3) is **unreachable**: the “the PACS won't take it” scenario can only
+  surface at transfer-syntax negotiation (result 4). If both are off, only six configured
+  storage classes (CT, MR, RT Structure/Plan/Dose, Secondary Capture) are accepted.
+- **Verification** (C-ECHO), when enabled.
+- **Q/R**: Patient Root and Study Root, each with FIND/MOVE/GET (six SOP classes;
+  1.2.840.10008.5.1.4.1.2.1.{1,2,3} and 1.2.840.10008.5.1.4.1.2.2.{1,2,3}).
+  We do **not** support Patient/Patient-Only or Study/Patient/Compound Root — a peer
+  configured for a different QR information model gets result 3 on the QR contexts.
+
+*Transfer syntaxes we accept, per context (flags on `DicomServerConfig`):*
+| Flag | Default | Registeres |
+|---|---|---|
+| `support_implicit_vr_little_endian` | on | 1.2.840.10008.1.2 (mandatory fallback — see F25) |
+| `support_explicit_vr_little_endian` | on | 1.2.840.10008.1.2.1 |
+| `support_explicit_vr_big_endian` | off | 1.2.840.10008.1.2.2 (retired 2006; harmless) |
+| `support_jpeg_baseline` | **on** | 1.2.840.10008.1.2.4.50 — **lossy** |
+| `support_jpeg_lossless` | **on** | 1.2.840.10008.1.2.4.**70.1** — **F19 BUG** |
+| `support_jpeg2000_lossless` | off | 1.2.840.10008.1.2.4.90 (Lossless Only — the guide notes 4.90 must be listed separately from lossy-capable 4.91) |
+| `support_rle_lossless` | off | 1.2.840.10008.1.2.5 |
+
+*Outbound (SCU role — our C-STORE push and C-MOVE sub-operations):* the push proposes
+**all transfer syntaxes** per SOP class (the AE's default `transfer_syntaxes`;
+`AllStoragePresentationContexts` fallback = all storage classes × all TS). The C-MOVE
+sub-operation association is currently **broken** (F21). We present pynetdicom's default
+Implementation Class UID **1.2.826.0.1.3680043.9.3811.3.0.4** and version name
+**PYNETDICOM_304** on every association (F26).
+
+*Lossy image compression policy (PS3.4 B.4.3.2 requires a storage SCP to document its
+0028,2110 policy):* we accept whatever the peer negotiates (lossy JPEG baseline by
+default; JPEG 2000 only the lossless-only variant; no JPEG Extended, no 4.91 lossy JPEG
+2000); we **never** validate or reject on Lossy Image Compression (0028,2110) — it is not
+in the required-attributes set — and we never coerce or re-encode at store time (raw-bytes
+fast path, F17). A lossy-compressed series therefore arrives and stays exactly as sent.
+
+*New findings (F19–F21 — F19 and F21 are functional bugs, F20 an interop hazard; see the
+consolidated To-Do list, Appendix A):*
+- **F19 — JPEG Lossless is registered as the wrong UID (bug, high interop).**
+  `dicom_scp_service.py` imports `JPEGLosslessSV1 as JPEGLossless` — that is
+  **1.2.840.10008.1.2.4.70.1** (JPEG Lossless, Non-hierarchical, 1st-Order **SV1**, from
+  SUPPLEMENT 14), while the model help text, the config form, and every modality's
+  “lossless JPEG” promise the standard **1.2.840.10008.1.2.4.70**. A peer proposing the
+  canonical JPEG Lossless context gets “Transfer Syntaxes Not Supported” and must
+  decompress before sending — or fails if it can't (the guide's exact failure pattern).
+  Fix: import pynetdicom's `JPEGLossless` (4.70); optionally add 4.70.1 as a second
+  syntax. One-line change.
+- **F20 — C-GET storage-context role lock rejects plain C-STORE senders that propose
+  roles (interoperability, medium).** When `enable_c_get` is on, every storage context is
+  locked to `scu_role=False, scp_role=True`. pynetdicom's `SCP_SCU_ROLES` LUT then:
+  C-GET-SCU proposes (SCU=0, SCP=1) → INVERTED_ROLE → we act as storage SCU ✓ (C-GET
+  return path works, and a conformant C-GET-SCU *must* include role selection, so this is
+  fine); **but** a storage-SCU that explicitly proposes (SCU=1, SCP=0) — dcmstow/storescu
+  with role selection, some modalities — gets the context **rejected (result 1)**,
+  breaking plain C-STORE to us while C-GET is enabled. The dual-role-safe setting is
+  `scu_role=True, scp_role=True` (LUT: (1,0) requestor → default roles, we stay storage
+  SCP; (0,1) requestor → inverted, we send C-GET C-STOREs; (1,1) → both). Change the lock
+  to (True, True).
+- **F21 — inbound C-MOVE (we are the archive) cannot work at all (bug, high functional).**
+  pynetdicom's C-MOVE SCP opens the second association with `self.ae.associate(dest,
+  ae_title=move_dest)` and *no* `request_contexts` (verified in `service_class.py::_move_scp`
+  3.0.4). `AE.associate` raises `RuntimeError: At least one requested presentation context
+  is required` when the AE has no requested contexts — and our SCP AE configures **zero**
+  requested contexts (verified empirically against the installed 3.0.4). The exception is
+  caught by pynetdicom's `attempt` wrapper, which sends a C-MOVE final with **status
+  0xC513** and a *misleading* error message (“handler … yielded an invalid destination
+  address”), so the peer sees a failure that looks like our handler's fault. Fix: give
+  the SCP AE requested storage contexts (the storage classes we actually hold, or the six
+  configured ones; ≤128 — `AE.add_requested_context` enforces the cap) at AE build time.
+  This also makes F3's `A801` “unknown move destination” path reachable for the first
+  time. Test with `dcmmove`/`movescu` against a local `storescp`.
+
 ### 4.12 Non-Docker (bare) deployment — the service must run without Docker
 
 The standalone entry point (§4.1) has no Docker-specific dependency, so the full DICOM
@@ -716,6 +799,158 @@ Docker**:
   Patient/Study/Series/Instance tables — retention is job-history only.
 - Runs on the existing celery stack (the celery-beat container already executes the
   schedule); the task is a small number of batched `delete()` calls — no per-row ORM churn.
+
+### 4.14 Conformance statement (current situation — draft for integration docs)
+
+Per the SOP-class/transfer-syntax guide, a storage-SCP conformance statement must answer
+*which SOP classes, in which role, with which transfer syntaxes*. Draft (Phase 3 publishes
+this in `docker_install/README.md` / `CONFIG_SETTINGS_GUIDE.md`; it describes the code
+*after* the F19/F20/F21/F25/F26 fixes — until then the JPEG Lossless row is effectively
+unsupported and inbound C-MOVE is unsupported):
+
+> **Application Entity:** `DRAW_SCP` (configurable via *DICOM server config*), port 11112
+> (configurable), TCP, no TLS. Implementation Class UID
+> **1.2.826.0.1.3680043.9.3811.3.0.4**, Implementation Version Name **PYNETDICOM_304**
+> (pynetdicom 3.0.4 defaults; F26 proposes a stable self-defined UID).
+>
+> **SOP classes (inbound, SCP role):**
+> - *Storage SCP:* **all storage SOP classes** (CT, MR, US, DX, SC, Secondary Capture,
+>   RT structures/plans/dose, structured reports, enhanced variants, … — every class in
+>   pynetdicom's `AllStoragePresentationContexts`). Result 3 “abstract syntax not
+>   supported” is not producible on this AE while Q/R is enabled.
+> - *Verification SCP (C-ECHO):* 1.2.840.10008.1.1.
+> - *Query/Retrieve SCP:* Patient Root (1.2.840.10008.5.1.4.1.2.1.{1,2,3} =
+>   FIND/MOVE/GET) and Study Root (1.2.840.10008.5.1.4.1.2.2.{1,2,3} =
+>   FIND/MOVE/GET). Patient-Only and Study/Patient/Compound Root models:
+>   **not supported**.
+>
+> **Transfer syntaxes (accepted, per context):**
+> | Syntax | UID | Default |
+> |---|---|---|
+> | Implicit VR Little Endian | 1.2.840.10008.1.2 | on (mandatory fallback; F25 keeps it on) |
+> | Explicit VR Little Endian | 1.2.840.10008.1.2.1 | on |
+> | JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 | on |
+> | JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 | on (after F19 fix) |
+> | JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 | off |
+> | RLE Lossless | 1.2.840.10008.1.2.5 | off |
+> | Explicit VR Big Endian (retired) | 1.2.840.10008.1.2.2 | off |
+>
+> **Not supported:** JPEG Extended (Process 2/4, 1.2.840.10008.1.2.4.51), JPEG 2000
+> lossy-capable (1.2.840.10008.1.2.4.91), Deflated Explicit VR Little Endian
+> (1.2.840.10008.1.2.1.99), JPEG Lossless SV1 (1.2.840.10008.1.2.4.70.1 — F19's wrong
+> UID, deliberately not claimed). A peer whose only viable encoding is an unsupported one
+> (e.g. JPEG Extended-only, lossy JPEG 2000-only) cannot send to us; the standard
+> fallback (decompress to Implicit VR LE, which every sender must be able to offer) is
+> the remedy.
+>
+> **C-STORE policy (PS3.4 B.4.3.2 storage-SCP conformance):** storage level 2 — the
+> received data set is stored as received; no elements are coerced, no private or
+> optional attributes are discarded; we never return B000/B006/B007 warnings. Duplicates
+> (same SOP Instance UID) **replace** the stored instance (upsert). **Lossy Image
+> Compression (0028,2110):** never validated, never rejected; lossy-compressed series
+> are accepted when a lossy transfer syntax is enabled and stored as sent; lossiness is
+> one-way and is not corrected or re-encoded at any point (de-identification writes a
+> separate copy; the stored original is untouched). Series-completion detection is
+> heuristic (association-close, F18) — we assume each series arrives within a single
+> association per modality.
+>
+> **C-GET SCP:** supported on the same AE; the C-GET-SCU must include the SCP/SCU Role
+> Selection item on the storage classes (PS3.4 requirement); after F20 the storage
+> contexts are role-dual (`scu_role=True, scp_role=True`), so plain C-STORE push and
+> C-GET coexist on the same AE title.
+>
+> **C-MOVE SCP:** supported (after F21: requested storage contexts are registered on the
+> AE, so the sub-operation association to the move destination can be established). The
+> move destination is resolved from the `RemoteDicomNode.incoming_ae_title` registry;
+> unknown destinations get **A801**. The reverse-direction dependency (F15) applies:
+> the requesting system must be reachable and registered for incoming C-STORE.
+>
+> **Storage Commitment (N-CREATE):** not supported (explicit non-goal).
+>
+> **Association acceptance policy:** calling-AE validation against the registered node
+> table (unknown calling AEs rejected with A-ASSOCIATE-RJ source 1 / reason 3); the
+> called AE is *not* strictly enforced (`require_called_aet=False`, deliberate); maximum
+> associations and PDV size per pynetdicom defaults.
+
+### 4.15 Association logging cross-check (pii.services “Reading a DICOM Association Log”,
+<https://pii.services/posts/reading-an-association-log/>, 2026-12-05)
+
+The guide's reading procedure (find the association → AC or RJ → line up the contexts →
+note identities/limits → follow each operation by Message ID and status → check the
+ending) was checked against what our setup actually records. Verdict: **the DIMSE (data)
+layer is logged well; the ACSE (association) layer is not.**
+
+*What is logged today (and where):*
+- **Per-operation DIMSE log (guide step 5) — good.** `DicomTransaction` DB rows carry
+  transaction type, status, calling/called AE, remote IP:port, patient/study UIDs; written
+  by the C-FIND/C-GET/C-MOVE handlers and the C-ECHO/C-STORE paths (via Celery, so the
+  rows land regardless of which process served the association). Our own handler logs add
+  per-C-STORE instance outcomes (success/validation/write failure) at INFO, including the
+  “calling AE not authorized” rejection with the peer's IP.
+- **Association accept/reject — partial.** pynetdicom logs “Accepting Association” /
+  “Rejecting Association” / “Aborting Association” / “Association Released” at INFO (they
+  reach `docker logs dicom-scp` / the bare-metal journal via the service's stdout). But
+  the reject **result/source/reason** is *not* in pynetdicom's line — our
+  `EVT_REQUESTED` handler's rejection log (calling AE + peer IP + reason) is the only
+  reason text, and it only covers *our* reject path (AE validation), not pynetdicom's
+  own (max-associations → source 2 reason 2, protocol version → source 2 reason 1…).
+- **Ending (guide step 6) — partial.** Clean releases and aborts are logged; a **silent
+  TCP close** (no release, no abort — the guide's “most often a firewall, load balancer or
+  application timeout”) is *not* distinguishable at INFO: pynetdicom only logs the
+  connection close at DEBUG.
+- **Contexts (guide step 3) — not logged at any level.** pynetdicom never logs per-context
+  negotiation results; they exist only on the `association.accepted_contexts` /
+  `rejected_contexts` objects. So “which SOP classes / transfer syntaxes did this peer
+  actually get” is invisible in every log we keep.
+- **Storage/application aftereffects (the guide's “what the log can't tell you”)** — we do
+  have the application side: the `DicomTransaction` rows plus the series/instance tables
+  and the Task2→3→4 pipeline logs (`logs/rule_based_segmentation.log`, named volume
+  `logs`). Joining “association ended” to “what was stored” today requires the SOP
+  Instance UID as the bridge.
+- **Where the logs live:** DICOM association + handler logs → dicom-scp stdout →
+  `docker logs dicom-scp` (Docker) or stdout redirect / journal (bare metal); Django web
+  and celery logs (including the job worker's QR execution and retention task) →
+  `logs/dicom_server.log` + `logs/celery.log` on the `logs` named volume. The
+  `DicomServerConfig.logging_level` DB field is **wired up but only affects our own
+  `dicom_server.*` logger** (`dicom_scp_service.py` lines 78/130) — it does not touch
+  pynetdicom's loggers, so the UI's “DEBUG” choice adds nothing to the association trace
+  (F24).
+
+*New findings (F22–F26 — see the consolidated To-Do list, Appendix A):*
+- **F22 — no INFO-level association summary with per-context results (medium, ops).** Add
+  a small `EVT_ACCEPTED` (and `EVT_REQUESTED` for our rejects) handler in the service that
+  logs one structured INFO block per association: calling/called AE, peer IP:port, and
+  per context: abstract syntax (name), result (accepted / abstract-syntax-not-supported /
+  transfer-syntaxes-not-supported / user-rejection), chosen transfer syntax. `Association`
+  exposes `accepted_contexts` / `rejected_contexts` / `socket.remote_address` / the ACSE
+  result, so this is pure logging. This makes the guide's steps 1–3 possible at our default
+  log level and makes future “why didn't that modality's JPEG work” debugging a grep
+  instead of a DEBUG-log replay.
+- **F23 — no DB row for association-level events (low).** `DicomTransaction` covers DIMSE
+  only; AC/RJ, aborts and silent closes are transient (stdout). Option A: extend the
+  F22 summary to also insert a lightweight row (type `association`, status
+  `accepted/rejected/aborted/closed-silent`, remote IP, calling AE, and the context-result
+  list as JSON). Option B (cheaper): document that the audit trail is DB-for-DIMSE +
+  journal-for-ACSE and keep F22 as log-only. Suggested: A for the rejection path
+  (rejections are the audit-critical event), log-only otherwise.
+- **F24 — `logging_level` doesn't reach pynetdicom (low).** Wire the same DB field to the
+  `pynetdicom` logger hierarchy (`dicom_service.py` / service startup) so the UI's level
+  choice actually controls DIMSE/association verbosity (DEBUG would add pynetdicom's
+  per-operation C-STORE/echo lines and the connection-close line). Keep INFO as default.
+- **F25 — Implicit VR Little Endian must not be disable-able (low, conformance).** PS3.5
+  §10.1: every implementation supports Implicit VR LE, and a receiver must not reject all
+  of a SOP class's contexts for transfer-syntax reasons — which breaks if the operator
+  turns off both `support_implicit_vr_little_endian` and
+  `support_explicit_vr_little_endian` while a peer offers only implicit for a class. The
+  model's `validate_storage_syntaxes()` guard only checks “at least one syntax”. Make the
+  implicit flag required (remove the toggle, or `clean()` reject `False` with a clear
+  message), and say so in the conformance statement.
+- **F26 — implementation identity is pynetdicom's default (low, docs/identity).** We
+  present pynetdicom's own Implementation Class UID (…3811.3.0.4) and version
+  PYNETDICOM_304 — it changes with every pynetdicom upgrade, so a peer's log matched
+  against the conformance statement goes stale. Optionally set a stable self-defined UID
+  under our own enterprise root on the AE (`ae.implementation_class_uid = …`,
+  `ae.implementation_version_name = 'DRAWS'`) and document that pair in §4.14.
 
 ---
 
@@ -861,3 +1096,67 @@ topology (phases in §5).
 | Poller threads share Django's process-local DB connection | `connection.close()` per job in each worker thread (§4.1); claim SQL runs in one transaction |
 | `dicom-scp` can't reach memcached/RabbitMQ at boot | `depends_on` for both in the compose block (§4.9); AE-validation cache failure would otherwise reject inbound associations |
 | Pre-existing C-MOVE/C-GET handler bugs (§4.11) surface during cutover | Fixed and regression-tested in commit #1, before any topology change |
+
+---
+
+## Appendix A — Consolidated To-Do list (all open items, for review & implementation)
+
+Everything below is an open item from the audits and cross-checks in this document
+(§4.11 pynetdicom/NEMA/operational-guide cross-checks, §4.14 conformance, §4.15 logging).
+Nothing here was part of the implemented 7-commit series + 2 follow-ups. Ordered by
+priority tier; within a tier, by risk. “Source” points at the finding's home section.
+
+### A.1 — P0: functional bugs (fix before anything else)
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F21** | Inbound C-MOVE cannot work: the SCP AE has zero *requested* contexts, so pynetdicom's C-MOVE sub-operation `ae.associate(dest)` raises `RuntimeError` → peer gets C513 with a misleading “invalid destination” message. Fix: register requested storage contexts on the SCP AE (the configured storage classes; ≤128). Regression test: `movescu`/`dcmmove` against a local `storescp` while we are the archive. | `dicom_server/dicom_scp_service.py` (AE build) | §4.11 (F21) |
+| **F19** | JPEG Lossless is registered as **1.2.840.10008.1.2.4.70.1** (`JPEGLosslessSV1`) instead of the standard **4.70** — peers offering canonical lossless JPEG get “transfer syntaxes not supported”. Fix: import pynetdicom's `JPEGLossless` (4.70); optionally also offer 4.70.1. | `dicom_server/dicom_scp_service.py` (line ~35 import) | §4.11 (F19) |
+
+### A.2 — P1: interop / conformance hardening
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F20** | C-GET storage-context role lock `scu_role=False, scp_role=True` rejects plain C-STORE senders that explicitly propose the SCU role (dcmstow `-x`, some modalities). Change to `scu_role=True, scp_role=True` (dual-role; LUT-verified). Test: C-STORE with role selection + C-GET on the same AE. | `dicom_server/dicom_scp_service.py` (`_configure_sop_classes`) | §4.11 (F20) |
+| **F25** | Implicit VR Little Endian is the mandatory fallback (PS3.5 §10.1) but is a toggle like everything else; make it non-disable-able (`clean()` guard) and state it in the conformance statement. | `dicom_server/models.py` (+ form) | §4.15 (F25) |
+| **F15** | C-MOVE reverse-direction dependency (remote must have an active `incoming_ae_title` registration + a route to our 11112) is unvalidated and undocumented. Form-level warning when `supports_c_move` without a usable incoming registration; document the reverse-direction echo test. | `dicom_server/forms.py`, docs | §4.11 (F15) |
+| **F18** | Series completion heuristically tied to association close (standard: no meaning attached); split/interleaved series can trigger Task2→3→4 early, and there is **no dedup guard** (double trigger = double pipeline run). Document the single-association-per-series assumption; add a `RULE_MATCHED`/`fully_read` guard before triggering; optional `DICOM_SERIES_FINALIZE_GRACE_SECONDS`. | `dicom_server/handlers/c_store_handler.py` (`_trigger_task2_for_series`, `finalize_series_for_ae_title`) | §4.11 (F18) |
+
+### A.3 — P2: observability / diagnostics
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F22** | No INFO-level association summary: per-context negotiation results (accepted / abstract-syntax-not-supported / transfer-syntaxes-not-supported) + chosen transfer syntax are invisible in every log we keep. Add `EVT_ACCEPTED`/`EVT_REQUESTED` handler logging AE pair, peer IP, per-context result + chosen TS (`association.accepted_contexts`/`rejected_contexts`). Makes the pii.services reading procedure (guide steps 1–3) possible at default level. | `dicom_server/dicom_service.py` / `dicom_scp_service.py` | §4.15 (F22) |
+| **F23** | No DB row for association-level events (AC/RJ, abort, silent close are stdout-only). Suggested: rejection-path row (type `association`, status, remote IP, calling AE, context-result JSON); log-only for the rest. Extend `DicomTransaction` or add `DicomAssociation`. | `dicom_server/models.py` + handlers | §4.15 (F23) |
+| **F24** | `DicomServerConfig.logging_level` only controls our own `dicom_server.*` logger — wire it to the `pynetdicom` logger hierarchy so the UI's DEBUG actually adds pynetdicom's per-operation + connection-close lines. | `dicom_server/dicom_service.py` / service startup | §4.15 (F24) |
+| **F16** | C-STORE failure responses carry no Error Comment / Offending Element: return a status `Dataset` (`Status` + `0000,0902`/`0000,0901`) on the 0xA701 / 0xA900 / 0xC000 paths naming the concrete failure (pynetdicom supports it natively). | `dicom_server/handlers/c_store_handler.py` | §4.11 (F16) |
+
+### A.4 — P3: documentation / conformance publication
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F17** | Publish the §4.14 conformance statement (SOP classes by role, transfer syntaxes with defaults, storage level 2 / no-coercion / no-B000, duplicate-replace, lossy-0028,2110 policy, no Storage Commitment, called-AE leniency) in `docker_install/README.md` + `CONFIG_SETTINGS_GUIDE.md` — together with the other Phase 3 doc updates (standalone service, `docker_install/README.md`, `QUERY_RETRIEVE_SETUP.md`) and the removal of the deprecated start/stop UI buttons (`service_control` is read-only). | docs (Phase 3) | §4.11 (F17), §5, §7 |
+| **F26** | Implementation identity is pynetdicom's default (class UID …3811.3.0.4, PYNETDICOM_304) and changes with each upgrade: optionally set a stable self-defined `implementation_class_uid`/`implementation_version_name` on the AE and document the pair in §4.14. | `dicom_server/dicom_scp_service.py` | §4.15 (F26) |
+| — | Outbound push currently proposes *all* transfer syntaxes per SOP class (association-request bloat; harmless — the receiver picks). Optional: constrain to the configured accept-set. | `dicom_server/cstore_push_service.py` (+ F12 `_required_storage_contexts`) | §4.14 (outbound note) |
+
+### A.5 — P4: deferred / cleanup
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F5** | C-CANCEL: honor `event.is_cancelled` in the C-MOVE sub-operation loop (stop sending, final `0xFE00`) — the already-deferred separate ticket; standard leaves post-cancel behavior undefined, pynetdicom's reference handler does check. | `dicom_server/handlers/c_move_handler.py` | §4.11 (F5, §7.6) |
+| — | Delete dead code `c_move_handler._send_file_to_destination` (pre-F1 rewrite leftover; still uses the `AllStoragePresentationContexts` >128-context anti-pattern). | `dicom_server/handlers/c_move_handler.py` | §4.11 (also-noted) |
+| — | Decision item: enable `require_called_aet=True` for strict PS3.8 called-AE checking (currently deliberately lenient for connection reuse). | `dicom_server/dicom_scp_service.py` | §4.11 (key decisions) |
+
+### Suggested landing order
+
+1. **One commit:** F19 + F20 + F21 + F25 (all in `dicom_scp_service.py`/`models.py`;
+   together they make the conformance statement in §4.14 true, and F21 is the only
+   item that blocks a whole DIMSE role). Add regression tests: lossless-JPEG C-STORE
+   accepted on 4.70, C-STORE-with-role-selection accepted while C-GET is on, C-MOVE
+   round-trip to a local `storescp`.
+2. **One commit:** F22 + F23 + F24 (association observability, small handlers + config
+   wiring).
+3. **One commit:** F16 + F18 (C-STORE error comments; series-trigger guard).
+4. **Docs commit:** F17 + F26 (+ the optional outbound-TS narrowing if wanted).
+5. F15 and F5 as their own small tickets; P4 cleanups ride along with any touch of
+   `c_move_handler.py`.
