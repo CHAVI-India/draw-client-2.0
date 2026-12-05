@@ -27,6 +27,11 @@ def _sop_class_uids_for_files(file_paths):
     --required-contexts guidance; some peers limit accepted contexts).
     Unreadable files are skipped — they will surface as failures in the
     send loop anyway.
+
+    NOTE: pydicom 3.x renamed the header-only keyword to
+    ``stop_before_pixels`` (the old ``stop_before_pixel_data`` raises
+    TypeError, which this method swallows — silently disabling the
+    SOP-class narrowing and falling back to all 120 contexts).
     """
     sop_class_uids = set()
     for raw_path in file_paths:
@@ -34,7 +39,7 @@ def _sop_class_uids_for_files(file_paths):
         if not safe_path or not os.path.exists(safe_path):
             continue
         try:
-            ds = dcmread(safe_path, stop_before_pixel_data=True)
+            ds = dcmread(safe_path, stop_before_pixels=True)
             sop_class = getattr(ds, 'SOPClassUID', None)
             if sop_class:
                 sop_class_uids.add(sop_class)
@@ -46,20 +51,50 @@ def _sop_class_uids_for_files(file_paths):
 
 def _required_storage_contexts(file_paths):
     """
-    Presentation contexts covering exactly the SOP classes of `file_paths`.
+    Presentation contexts covering exactly the SOP classes of `file_paths`,
+    narrowed to the configured transfer-syntax set.
 
-    Falls back to the full StoragePresentationContexts list when no SOP
-    class could be determined, so a malformed selection still behaves as
-    before rather than failing association.
+    SOP classes: only the classes actually in the selection (F12: storescu
+    --required-contexts guidance; some peers limit accepted contexts).
+    Transfer syntaxes: the configured accept set
+    (``DicomServerConfig.storage_transfer_syntaxes``) instead of
+    pynetdicom's default four (implicit/explicit/deflated/big-endian —
+    deflated and big-endian are never accepted here, and the list omits
+    the JPEG/RLE syntaxes this deployment does accept). A compliant
+    receiver always accepts at least Implicit or Explicit VR Little
+    Endian, so the narrowing cannot break a transfer that the old list
+    allowed; it only stops offering syntaxes this deployment would
+    reject on the way in.
+
+    Falls back to the full StoragePresentationContexts list (unchanged
+    defaults) when no SOP class could be determined, so a malformed
+    selection still behaves as before rather than failing association.
     """
     sop_class_uids = _sop_class_uids_for_files(file_paths)
     if not sop_class_uids:
         return list(StoragePresentationContexts)
+
     contexts = [
         context for context in StoragePresentationContexts
         if context.abstract_syntax in sop_class_uids
     ]
-    return contexts or list(StoragePresentationContexts)
+    if not contexts:
+        return list(StoragePresentationContexts)
+
+    # Narrow each context's offered transfer syntaxes to the configured
+    # accept set. Copy the list per context (pynetdicom mutates the
+    # context's transfer_syntax in place during negotiation).
+    from .models import DicomServerConfig
+    try:
+        config = DicomServerConfig.objects.get(pk=1)
+        transfer_syntaxes = config.storage_transfer_syntaxes()
+    except DicomServerConfig.DoesNotExist:
+        transfer_syntaxes = []
+    if transfer_syntaxes:
+        for context in contexts:
+            context.transfer_syntax = list(transfer_syntaxes)
+
+    return contexts
 
 
 def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job=None):

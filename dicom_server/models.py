@@ -6,6 +6,21 @@ from django.utils import timezone
 import os
 import uuid
 
+from pydicom.uid import (
+    ImplicitVRLittleEndian,
+    ExplicitVRLittleEndian,
+    ExplicitVRBigEndian,
+    JPEGBaseline8Bit,
+    # NOTE (lossless-JPEG UIDs — do not "simplify" these aliases):
+    #   pydicom's JPEGLosslessSV1 *is* the standard 1.2.840.10008.1.2.4.70
+    #   ("JPEG Lossless, Non-hierarchical, First-Order Prediction");
+    #   pydicom's JPEGLossless is the legacy 1.2.840.10008.1.2.4.57 (Process 14).
+    JPEGLossless as JPEGLosslessProcess14,
+    JPEGLosslessSV1 as JPEGLosslessFirstOrder,
+    JPEG2000Lossless,
+    RLELossless,
+)
+
 # Create your models here
 
 class DicomServerConfig(models.Model):
@@ -301,6 +316,34 @@ class DicomServerConfig(models.Model):
     class Meta:
         verbose_name = "DICOM Server Configuration"
         verbose_name_plural = "DICOM Server Configuration"
+    
+    def storage_transfer_syntaxes(self):
+        """Transfer syntax UIDs this deployment accepts/sends, from the
+        storage TS flags.
+
+        Single source of truth for the configured accept set — used by the
+        SCP listener (supported contexts), the QR service (C-GET
+        sub-operation contexts, F27) and outbound C-STORE push
+        (association-request TS list, outbound-TS narrowing). Implicit VR
+        LE is the mandatory fallback (PS3.5 §10.1; F25 keeps it on).
+        """
+        transfer_syntaxes = []
+        if self.support_implicit_vr_little_endian:
+            transfer_syntaxes.append(ImplicitVRLittleEndian)
+        if self.support_explicit_vr_little_endian:
+            transfer_syntaxes.append(ExplicitVRLittleEndian)
+        if self.support_explicit_vr_big_endian:
+            transfer_syntaxes.append(ExplicitVRBigEndian)
+        if self.support_jpeg_baseline:
+            transfer_syntaxes.append(JPEGBaseline8Bit)
+        if self.support_jpeg_lossless:
+            transfer_syntaxes.append(JPEGLosslessFirstOrder)  # 1.2.840.10008.1.2.4.70 (standard)
+            transfer_syntaxes.append(JPEGLosslessProcess14)   # 1.2.840.10008.1.2.4.57 (legacy)
+        if self.support_jpeg2000_lossless:
+            transfer_syntaxes.append(JPEG2000Lossless)
+        if self.support_rle_lossless:
+            transfer_syntaxes.append(RLELossless)
+        return transfer_syntaxes
     
     def clean(self):
         """

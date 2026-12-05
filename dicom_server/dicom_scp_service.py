@@ -27,22 +27,6 @@ from pynetdicom.sop_class import (
     StudyRootQueryRetrieveInformationModelGet,
 )
 from pydicom import dcmread
-from pydicom.uid import (
-    ImplicitVRLittleEndian,
-    ExplicitVRLittleEndian,
-    ExplicitVRBigEndian,
-    JPEGBaseline8Bit as JPEGBaseline,
-    # NOTE (lossless-JPEG UIDs — do not "simplify" these aliases):
-    #   pydicom's JPEGLosslessSV1 *is* the standard 1.2.840.10008.1.2.4.70
-    #   ("JPEG Lossless, Non-hierarchical, First-Order Prediction") — the
-    #   syntax modalities mean by "lossless JPEG". pydicom's JPEGLossless is
-    #   the legacy 1.2.840.10008.1.2.4.57 (Process 14) variant. Both are
-    #   accepted (see _configure_transfer_syntaxes).
-    JPEGLossless as JPEGLosslessLegacy,   # 1.2.840.10008.1.2.4.57 (legacy)
-    JPEGLosslessSV1 as JPEGLossless,      # 1.2.840.10008.1.2.4.70 (standard)
-    JPEG2000Lossless,
-    RLELossless,
-)
 
 from django.utils import timezone
 from django.db import transaction as db_transaction
@@ -266,29 +250,9 @@ class DicomSCPService:
         """
         Configure supported transfer syntaxes based on configuration.
         """
-        transfer_syntaxes = []
-        
-        if self.config.support_implicit_vr_little_endian:
-            transfer_syntaxes.append(ImplicitVRLittleEndian)
-        
-        if self.config.support_explicit_vr_little_endian:
-            transfer_syntaxes.append(ExplicitVRLittleEndian)
-        
-        if self.config.support_explicit_vr_big_endian:
-            transfer_syntaxes.append(ExplicitVRBigEndian)
-        
-        if self.config.support_jpeg_baseline:
-            transfer_syntaxes.append(JPEGBaseline)
-        
-        if self.config.support_jpeg_lossless:
-            transfer_syntaxes.append(JPEGLossless)        # 1.2.840.10008.1.2.4.70 (standard)
-            transfer_syntaxes.append(JPEGLosslessLegacy) # 1.2.840.10008.1.2.4.57 (legacy Process 14)
-        
-        if self.config.support_jpeg2000_lossless:
-            transfer_syntaxes.append(JPEG2000Lossless)
-        
-        if self.config.support_rle_lossless:
-            transfer_syntaxes.append(RLELossless)
+        # Single source of truth: DicomServerConfig.storage_transfer_syntaxes
+        # (also used by the QR service and outbound C-STORE push).
+        transfer_syntaxes = self.config.storage_transfer_syntaxes()
         
         # Apply transfer syntaxes to all supported contexts
         if transfer_syntaxes:

@@ -15,6 +15,9 @@ Conformance regressions for the SCP AE configuration (P0/P1 audit items):
   (PS3.5 §10.1) and must not be disable-able.
 """
 
+import os
+import shutil
+import tempfile
 import threading
 import time
 
@@ -35,11 +38,16 @@ from pynetdicom.sop_class import (
     StudyRootQueryRetrieveInformationModelGet,
     Verification,
 )
+from pydicom import Dataset, FileMetaDataset
 from pydicom.uid import (
     ExplicitVRLittleEndian,
+    ExplicitVRBigEndian,
     ImplicitVRLittleEndian,
+    JPEGBaseline8Bit as JPEGBASELINE,
     JPEGLossless as JPEG_LOSSLESS_LEGACY_457,   # 1.2.840.10008.1.2.4.57
     JPEGLosslessSV1 as JPEG_LOSSLESS_STANDARD_470,  # 1.2.840.10008.1.2.4.70
+    JPEG2000Lossless as JPEG2000_LOSSLESS,
+    RLELossless as RLE_LOSSLESS,
 )
 
 from dicom_server.dicom_scp_service import DicomSCPService
@@ -570,3 +578,118 @@ class QRRequestedContextsTest(TestCase):
             PatientStudyOnlyQueryRetrieveInformationModelFind,
         ):
             self.assertIn(cls, requested)
+
+
+class StorageTransferSyntaxSourceTest(TestCase):
+    """DicomServerConfig.storage_transfer_syntaxes is the single source of
+    truth for the configured accept set (listener, QR service, push)."""
+
+    def _config(self, **overrides):
+        DicomServerConfig.objects.filter(pk=1).delete()
+        cfg = DicomServerConfig(pk=1, ae_title='TS_SCP')
+        for key, value in overrides.items():
+            setattr(cfg, key, value)
+        cfg.save()
+        return cfg
+
+    def test_default_flags(self):
+        cfg = self._config()
+        ts = cfg.storage_transfer_syntaxes()
+        self.assertEqual(ts[:2], [ImplicitVRLittleEndian, ExplicitVRLittleEndian],
+                         'implicit + explicit little-endian are on by default')
+        # lossless JPEG flag on by default: standard 4.70 before legacy 4.57
+        self.assertIn(JPEG_LOSSLESS_STANDARD_470, ts)
+        self.assertIn(JPEG_LOSSLESS_LEGACY_457, ts)
+        self.assertLess(ts.index(JPEG_LOSSLESS_STANDARD_470),
+                        ts.index(JPEG_LOSSLESS_LEGACY_457))
+        self.assertNotIn(ExplicitVRBigEndian, ts)
+        self.assertNotIn(JPEG2000_LOSSLESS, ts)
+
+    def test_optional_flags(self):
+        cfg = self._config(
+            support_explicit_vr_big_endian=True,
+            support_jpeg2000_lossless=True,
+            support_rle_lossless=True,
+            support_jpeg_baseline=False,
+            support_jpeg_lossless=False,
+        )
+        ts = cfg.storage_transfer_syntaxes()
+        self.assertIn(ExplicitVRBigEndian, ts)
+        self.assertIn(JPEG2000_LOSSLESS, ts)
+        self.assertIn(RLE_LOSSLESS, ts)
+        self.assertNotIn(JPEGBASELINE, ts)
+        self.assertNotIn(JPEG_LOSSLESS_STANDARD_470, ts)
+        self.assertNotIn(JPEG_LOSSLESS_LEGACY_457, ts)
+
+    def test_used_by_listener_ae(self):
+        cfg = self._config()
+        svc = _make_service()
+        svc.config = cfg
+        svc.ae = AE(ae_title='TEST_SCP')
+        svc._configure_sop_classes()
+        svc._configure_transfer_syntaxes()
+        ts = _context_for(svc, CTImageStorage).transfer_syntax
+        self.assertEqual(ts, cfg.storage_transfer_syntaxes(),
+                         'the listener must accept exactly the configured set')
+
+
+class PushContextNarrowingTest(TestCase):
+    """Outbound C-STORE push offers only the configured transfer syntaxes
+    (outbound-TS narrowing) on top of the SOP-class narrowing (F12)."""
+
+    def setUp(self):
+        DicomServerConfig.objects.filter(pk=1).delete()
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+        # cstore_push_service validates paths against the configured
+        # storage root (validate_stored_path) — point it at the temp dir.
+        from dicom_handler.models import SystemConfiguration
+        SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
+
+    def _write_ct(self, sop_uid='1.2.3.9'):
+        ds = Dataset()
+        ds.SOPClassUID = CTImageStorage
+        ds.SOPInstanceUID = sop_uid
+        ds.StudyInstanceUID = '1.2.3'
+        ds.SeriesInstanceUID = '1.2.3.1'
+        fm = FileMetaDataset()
+        fm.MediaStorageSOPClassUID = CTImageStorage
+        fm.MediaStorageSOPInstanceUID = sop_uid
+        fm.TransferSyntaxUID = ExplicitVRLittleEndian
+        ds.file_meta = fm
+        path = os.path.join(self.temp_dir, f'{sop_uid}.dcm')
+        ds.save_as(path, write_like_original=False)
+        return path
+
+    def test_push_contexts_use_configured_ts(self):
+        from dicom_server.cstore_push_service import _required_storage_contexts
+        DicomServerConfig.objects.create(pk=1, ae_title='TS_SCP')
+        path = self._write_ct()
+        contexts = _required_storage_contexts([path])
+        self.assertEqual(len(contexts), 1, 'only the CT class of the selection')
+        cx = contexts[0]
+        self.assertEqual(str(cx.abstract_syntax), str(CTImageStorage))
+        ts = [str(t) for t in cx.transfer_syntax]
+        # configured defaults: implicit + explicit + lossless JPEGs — but
+        # NOT pynetdicom's default deflated / big-endian offer
+        self.assertIn('1.2.840.10008.1.2', ts)
+        self.assertIn('1.2.840.10008.1.2.1', ts)
+        self.assertNotIn('1.2.840.10008.1.2.1.99', ts, 'deflated never accepted')
+        self.assertNotIn('1.2.840.10008.1.2.2', ts, 'big-endian off by default')
+
+    def test_push_contexts_fallback_without_config(self):
+        from dicom_server.cstore_push_service import _required_storage_contexts
+        # No DicomServerConfig row: keep pynetdicom's per-context defaults.
+        path = self._write_ct()
+        contexts = _required_storage_contexts([path])
+        self.assertEqual(len(contexts), 1)
+        ts = [str(t) for t in contexts[0].transfer_syntax]
+        self.assertIn('1.2.840.10008.1.2.2', ts,
+                      'fallback must keep the full default list')
+
+    def test_push_contexts_malformed_selection_unchanged(self):
+        from dicom_server.cstore_push_service import _required_storage_contexts
+        DicomServerConfig.objects.create(pk=1, ae_title='TS_SCP')
+        contexts = _required_storage_contexts(['/nonexistent/file.dcm'])
+        self.assertEqual(len(contexts), len(StoragePresentationContexts),
+                         'no readable files -> full default list (pre-F12 behaviour)')

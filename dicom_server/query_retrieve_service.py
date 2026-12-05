@@ -147,39 +147,15 @@ class DicomQueryRetrieveService:
     def _configured_storage_transfer_syntaxes():
         """Storage transfer syntaxes from the DICOM server config.
 
-        Mirrors DicomSCPService._configure_transfer_syntaxes so the C-GET
-        sub-operation contexts accept the same set the listener stores.
+        Delegates to DicomServerConfig.storage_transfer_syntaxes — the single
+        source of truth shared with the listener (supported contexts) and
+        outbound C-STORE push.
         """
-        # Same UIDs and (deliberately non-obvious) aliases as
-        # DicomSCPService._configure_transfer_syntaxes.
-        from pydicom.uid import (
-            JPEGBaseline8Bit as JPEGBaseline,
-            JPEGLossless as JPEGLosslessLegacy,   # 1.2.840.10008.1.2.4.57
-            JPEGLosslessSV1 as JPEGLossless,      # 1.2.840.10008.1.2.4.70
-            JPEG2000Lossless,
-            RLELossless,
-        )
         try:
             config = DicomServerConfig.objects.get(pk=1)
         except DicomServerConfig.DoesNotExist:
             return []
-        transfer_syntaxes = []
-        if config.support_implicit_vr_little_endian:
-            transfer_syntaxes.append(ImplicitVRLittleEndian)
-        if config.support_explicit_vr_little_endian:
-            transfer_syntaxes.append(ExplicitVRLittleEndian)
-        if config.support_explicit_vr_big_endian:
-            transfer_syntaxes.append(ExplicitVRBigEndian)
-        if config.support_jpeg_baseline:
-            transfer_syntaxes.append(JPEGBaseline)
-        if config.support_jpeg_lossless:
-            transfer_syntaxes.append(JPEGLossless)
-            transfer_syntaxes.append(JPEGLosslessLegacy)
-        if config.support_jpeg2000_lossless:
-            transfer_syntaxes.append(JPEG2000Lossless)
-        if config.support_rle_lossless:
-            transfer_syntaxes.append(RLELossless)
-        return transfer_syntaxes
+        return config.storage_transfer_syntaxes()
     
     def _handle_cstore_subop(self, event):
         """
