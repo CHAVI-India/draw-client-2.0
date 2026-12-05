@@ -160,6 +160,11 @@ class DicomServerConfig(models.Model):
         help_text="Require validation of calling AE titles. Only allowed AE titles can connect."
     )
     
+    require_called_aet = models.BooleanField(
+        default=False,
+        help_text="Strict PS3.8 §9.1 called-AE checking: reject the association itself when the peer's called AE Title does not exactly match this server's AE Title (default off — lenient for connection reuse and senders with a stale/blank called AE). Takes effect when the DICOM service restarts."
+    )
+    
     # Service Capabilities - SOP Classes
     support_ct_image_storage = models.BooleanField(
         default=True,

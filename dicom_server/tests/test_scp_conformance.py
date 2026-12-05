@@ -693,3 +693,59 @@ class PushContextNarrowingTest(TestCase):
         contexts = _required_storage_contexts(['/nonexistent/file.dcm'])
         self.assertEqual(len(contexts), len(StoragePresentationContexts),
                          'no readable files -> full default list (pre-F12 behaviour)')
+
+
+class RequireCalledAetTest(TestCase):
+    """Decision item (Appendix A P4): strict PS3.8 §9.1 called-AE checking
+    is a DicomServerConfig flag, default off (lenient — senders with a
+    stale/blank called AE keep working; the C-STORE-level calling-AE
+    validation still gates the data plane)."""
+
+    def setUp(self):
+        DicomServerConfig.objects.filter(pk=1).delete()
+        from dicom_handler.models import SystemConfiguration
+        SystemConfiguration.objects.get_or_create(
+            pk=1, defaults={'folder_configuration': tempfile.mkdtemp()})
+
+    def _initialize_ae(self, **overrides):
+        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP', **overrides)
+        svc = DicomSCPService()
+        self.assertTrue(svc.initialize())
+        return svc.ae
+
+    def test_default_off(self):
+        ae = self._initialize_ae()
+        self.assertFalse(ae.require_called_aet,
+                         'default must keep the documented lenient behavior')
+
+    def test_flag_wired_to_ae(self):
+        ae = self._initialize_ae(require_called_aet=True)
+        self.assertTrue(ae.require_called_aet)
+
+    def test_strict_rejects_wrong_called_ae(self):
+        """With the flag on, a peer associating with a different called AE
+        title is rejected at ACSE level (pynetdicom reason 0x07); with the
+        right called AE the association is established."""
+        self._initialize_ae(require_called_aet=True)
+        # Build a bare server on a second port with the same behavior,
+        # driving pynetdicom directly (the service's own listener binds the
+        # configured port).
+        ae = AE('DRAW_SCP')
+        ae.require_called_aet = True
+        for cx in StoragePresentationContexts:
+            ae.add_supported_context(cx.abstract_syntax)
+        server = ae.start_server(('127.0.0.1', 0), block=False,
+                                 evt_handlers=[(evt.EVT_C_ECHO, lambda e: 0x0000)])
+        port = server.server_address[1]
+        try:
+            client = AE('SCANNER')
+            client.add_requested_context(CTImageStorage)
+            wrong = client.associate('127.0.0.1', port, ae_title='WRONG_AE')
+            self.assertFalse(wrong.is_established,
+                             'wrong called AE must be rejected when strict')
+            right = client.associate('127.0.0.1', port, ae_title='DRAW_SCP')
+            self.assertTrue(right.is_established,
+                            'matching called AE must still associate')
+            right.release()
+        finally:
+            server.shutdown()

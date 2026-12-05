@@ -888,7 +888,11 @@ dedup guard):
 >
 > **Association acceptance policy:** calling-AE validation against the registered node
 > table (unknown calling AEs rejected with A-ASSOCIATE-RJ source 1 / reason 3); the
-> called AE is *not* strictly enforced (`require_called_aet=False`, deliberate); maximum
+> called AE is *not* strictly enforced by default (`require_called_aet=False`), but
+> strict PS3.8 §9.1 checking is a config flag (`DicomServerConfig.require_called_aet`;
+> when on, a mismatching called AE is rejected at ACSE level with reason 0x07 — takes
+> effect on service restart, verify every sender's called AE with a C-ECHO first);
+> maximum
 > associations and PDV size per pynetdicom defaults.
 
 ### 4.15 Association logging cross-check (pii.services “Reading a DICOM Association Log”,
@@ -1201,7 +1205,7 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 |---|---|---|---|
 | **F17** | ✅ DONE. Conformance statement published (commit `574578d`): the full §4.14 statement (SOP classes by role, transfer syntaxes with defaults, storage level 2 / no-coercion / no-B000, duplicate-replace, lossy-0028,2110 policy, F16 error comments, F18 single-association heuristic, no Storage Commitment, called-AE leniency) now also lives in `docker_install/README.md` ("DICOM Conformance Statement") and `dicom_server/CONFIG_SETTINGS_GUIDE.md` ("Conformance Statement"). The Phase 3 remainder landed 2026-12-05: standalone-service section in `docker_install/README.md` (compose + bare-metal/systemd, tuning vars, dependencies), `QUERY_RETRIEVE_SETUP.md` rewritten with the current job-row architecture, and the deprecated start/stop UI buttons removed from the dashboard (`service_control` URL stays read-only for old bookmarks; regression test in `test_views.py`). | docs + `templates/dicom_server/dashboard.html` | §4.11 (F17), §4.14, §5, §7 |
 | **F26** | ✅ DONE (this commit). The SCP AE now sets a stable self-defined identity — Implementation Class UID `1.2.826.0.1.3680043.9.9999.1.1`, Version Name `DRAWS` (`DicomSCPService._set_implementation_identity`, tested in `test_scp_conformance.py`) — replacing pynetdicom's upgrade-volatile defaults; the pair is documented in §4.14 and both integration docs. | `dicom_server/dicom_scp_service.py` | §4.15 (F26) |
-| — | Outbound push currently proposes *all* transfer syntaxes per SOP class (association-request bloat; harmless — the receiver picks). Optional: constrain to the configured accept-set. | `dicom_server/cstore_push_service.py` (+ F12 `_required_storage_contexts`) | §4.14 (outbound note) |
+| — | ✅ DONE (2026-12-05). Outbound push now proposes the *configured accept set* per SOP class instead of pynetdicom's default four (implicit/explicit/deflated/big-endian): `_required_storage_contexts` narrows each selected context's TS to `DicomServerConfig.storage_transfer_syntaxes()` (single source of truth shared with the listener + QR service; the narrowing also fixed a silent F12 bug — pydicom 3.x renamed `stop_before_pixel_data` → `stop_before_pixels`, so SOP-class selection never worked). | `dicom_server/cstore_push_service.py`, `models.py` | §4.14 (outbound note) |
 
 ### A.5 — P4: deferred / cleanup
 
@@ -1209,7 +1213,7 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 |---|---|---|---|
 | **F5** | ✅ DONE (2026-12-05). C-CANCEL: the C-MOVE sub-operation loop checks the `event.is_cancelled` property (pynetdicom 3.0.4 auto-matches the cancel's MessageIDBeingRespondedTo; consumed on first read — never read it twice) and yields `(0xFE00, None)`; the framework answers the final `0xFE00` C-MOVE-RSP with honest counters. Regression: `test_cmove_cancel_mid_transfer` (live in-process C-CANCEL; note (0008,0054) is `NumberOfRemainingSuboperations`). | `dicom_server/handlers/c_move_handler.py` | §4.11 (F5, §7.6) |
 | — | ✅ DONE (2026-12-05, with F5): deleted dead code `c_move_handler._send_file_to_destination` (pre-F1 rewrite leftover; still used the `AllStoragePresentationContexts` >128-context anti-pattern) and the now-unused imports. | `dicom_server/handlers/c_move_handler.py` | §4.11 (also-noted) |
-| — | Decision item: enable `require_called_aet=True` for strict PS3.8 called-AE checking (currently deliberately lenient for connection reuse). | `dicom_server/dicom_scp_service.py` | §4.11 (key decisions) |
+| — | ✅ Decision made (2026-12-05): strict PS3.8 called-AE checking is now the `DicomServerConfig.require_called_aet` flag (UI toggle, default **off** = keep the documented lenient behavior; on = ACSE-level rejection with reason 0x07, effective on service restart). Wired in `DicomSCPService.initialize()`; regressions in `test_scp_conformance.py` (`RequireCalledAetTest`: default off, flag→AE wiring, live wrong-called-AE rejection). | `dicom_server/models.py` (0026), `dicom_scp_service.py`, `forms.py`, `config.html` | §4.11 (key decisions), §4.14 |
 
 ### Suggested landing order
 
@@ -1239,8 +1243,14 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
    Phase-3 cleanup: deprecated start/stop dashboard buttons removed (read-only
    status + deploy-layer restart instructions; `service_control` URL kept for old
    bookmarks) with a dashboard regression test.
+8. **Outbound-TS narrowing + `require_called_aet` (DONE, 2026-12-05):** push
+   association contexts now offer the configured accept set instead of
+   pynetdicom's default four (single source of truth moved to
+   `DicomServerConfig.storage_transfer_syntaxes()`, shared by listener, QR
+   service and push — this also surfaced a live bug: F12's SOP-class selection
+   used pydicom 2.x's `stop_before_pixel_data` keyword, renamed to
+   `stop_before_pixels` in pydicom 3.x, so the narrowing silently never worked);
+   strict called-AE checking became a config flag (default off).
 
-*Remaining open items (optional / decision only):* the outbound-TS narrowing
-(harmless association-request bloat) and the `require_called_aet=True` strict-mode
-decision (deliberately lenient for connection reuse). Nothing functional or
-conformance-blocking is left.
+*Remaining open items:* none. Every P0–P4 item in this appendix is implemented,
+retracted (F19), or decided as a config flag (require_called_aet).

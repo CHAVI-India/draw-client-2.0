@@ -95,9 +95,15 @@ class DicomSCPService:
             self.ae.dimse_timeout = self.config.dimse_timeout
             self.ae.maximum_associations = self.config.max_associations
             
-            # Performance optimization: Enable connection reuse
-            # This allows multiple C-STORE operations on a single association
-            self.ae.require_called_aet = False  # More lenient for connection reuse
+            # Strict PS3.8 §9.1 called-AE checking (config flag, default
+            # off). When on, pynetdicom rejects at ACSE level any
+            # A-ASSOCIATE-RQ whose called AE Title does not exactly match
+            # this AE's title (reason 0x07, case-sensitive) — catches
+            # misconfigured senders and probes early; when off, the
+            # association is accepted and the C-STORE-level calling-AE
+            # validation (require_calling_ae_validation) still gates the
+            # data plane.
+            self.ae.require_called_aet = bool(self.config.require_called_aet)
             
             self._config_last_updated = self.config.updated_at
             logger.info(f"DICOM SCP initialized: {self.config.ae_title} on {self.config.host}:{self.config.port}")
