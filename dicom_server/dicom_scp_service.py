@@ -81,9 +81,13 @@ class DicomSCPService:
             if system_config.folder_configuration:
                 self.config.storage_root_path = system_config.folder_configuration
             
-            # Set logging level
+            # Set logging level (our own logger and pynetdicom's hierarchy —
+            # F24: the DB field previously only affected the dicom_server.*
+            # logger, so the UI's DEBUG choice added nothing to the
+            # association trace)
             log_level = getattr(logging, self.config.logging_level, logging.INFO)
             logger.setLevel(log_level)
+            logging.getLogger('pynetdicom').setLevel(log_level)
             
             # Create Application Entity
             self.ae = AE(ae_title=self.config.ae_title)
@@ -136,9 +140,10 @@ class DicomSCPService:
                 self.config = latest_config
                 self._config_last_updated = latest_config.updated_at
                 
-                # Update logging level
+                # Update logging levels
                 log_level = getattr(logging, self.config.logging_level, logging.INFO)
                 logger.setLevel(log_level)
+                logging.getLogger('pynetdicom').setLevel(log_level)
                 
                 logger.info("Configuration refreshed successfully")
                 return True
@@ -603,12 +608,14 @@ class DicomSCPService:
         """
         Handle association accepted event.
         Validation already performed in EVT_REQUESTED handler.
-        This handler just logs the successful acceptance.
+        This handler logs the successful acceptance, including the
+        per-context negotiation results (F22).
         """
         calling_ae = event.assoc.requestor.ae_title
         remote_ip = event.assoc.requestor.address
         
         logger.info(f"Association accepted from {calling_ae} ({remote_ip})")
+        self._log_association_contexts(event.assoc)
         
         self._log_transaction(
             'ASSOCIATION',
@@ -617,14 +624,117 @@ class DicomSCPService:
         )
     
     def _handle_association_rejected(self, event):
-        """Handle association rejected event."""
-        logger.warning(f"Association rejected from {event.assoc.requestor.address}")
+        """Handle association rejected event (pynetdicom's own rejects —
+        max-associations, protocol version, etc.).
         
-        self._log_transaction(
-            'ASSOCIATION',
-            'REJECTED',
-            event
-        )
+        Our AE-validation rejection is handled in _handle_association_requested
+        (EVT_REJECTED is not triggered on that path, so there is no double
+        logging). The ACSE result/source/reason is captured from the
+        A-ASSOCIATE-RJ primitive (F23).
+        """
+        calling_ae = event.assoc.requestor.ae_title
+        remote_ip = event.assoc.requestor.address
+        description = self._describe_acse_rejection(event.assoc)
+        if description:
+            logger.warning(
+                f"Association rejected from {calling_ae} ({remote_ip}): {description}"
+            )
+            self._log_transaction(
+                'ASSOCIATION',
+                'REJECTED',
+                event,
+                error_message=description,
+            )
+        else:
+            logger.warning(f"Association rejected from {calling_ae} ({remote_ip})")
+            self._log_transaction(
+                'ASSOCIATION',
+                'REJECTED',
+                event
+            )
+    
+    # F22: pynetdicom never logs per-context negotiation results; these maps
+    # translate the raw result codes into the standard's vocabulary
+    # (PS3.8 §9.3.3.2 / §9.3.4).
+    _CTX_RESULT_NAMES = {
+        0x00: 'accepted',
+        0x01: 'user-rejection',
+        0x02: 'no-reason',
+        0x03: 'abstract-syntax-not-supported',
+        0x04: 'transfer-syntaxes-not-supported',
+    }
+    _ACSE_SOURCE_NAMES = {
+        0x01: 'service-user',
+        0x02: 'service-provider-acse',
+        0x03: 'service-provider-presentation',
+    }
+    _ACSE_DIAGNOSTIC_NAMES = {
+        (0x01, 0x01): 'no-reason-given',
+        (0x01, 0x02): 'application-context-name-not-supported',
+        (0x01, 0x03): 'calling-ae-title-not-recognised',
+        (0x01, 0x07): 'called-ae-title-not-recognised',
+        (0x02, 0x01): 'no-reason-given',
+        (0x02, 0x02): 'protocol-version-not-supported',
+        (0x03, 0x01): 'temporary-congestion',
+        (0x03, 0x02): 'local-limit-exceeded',
+    }
+    
+    def _describe_acse_rejection(self, assoc):
+        """F23: human-readable result/source/reason from the A-ASSOCIATE-RJ
+        primitive, or None if unavailable."""
+        try:
+            primitive = getattr(getattr(assoc, 'acceptor', None), 'primitive', None)
+            if primitive is None:
+                return None
+            result = getattr(primitive, 'result', None)
+            source = getattr(primitive, 'result_source', None)
+            diagnostic = getattr(primitive, 'diagnostic', None)
+            if result is None or source is None:
+                return None
+            reason = self._ACSE_DIAGNOSTIC_NAMES.get(
+                (source, diagnostic),
+                hex(diagnostic) if diagnostic is not None else 'unspecified',
+            )
+            source_name = self._ACSE_SOURCE_NAMES.get(source, hex(source))
+            return (
+                f"A-ASSOCIATE-RJ result={hex(result)} source={source_name} "
+                f"reason={reason}"
+            )
+        except Exception:
+            return None
+    
+    def _log_association_contexts(self, assoc):
+        """F22: one INFO summary of the negotiated presentation contexts.
+        
+        Without this, "which SOP classes / transfer syntaxes did this peer
+        actually get" is invisible at every log level — pynetdicom only keeps
+        them on the association object. Also covers contexts that were
+        rejected *within* an otherwise accepted association.
+        """
+        try:
+            accepted = list(getattr(assoc, 'accepted_contexts', None) or [])
+            rejected = list(getattr(assoc, 'rejected_contexts', None) or [])
+            if not accepted and not rejected:
+                return
+            lines = [
+                f"  presentation contexts negotiated with "
+                f"{assoc.requestor.ae_title} ({assoc.requestor.address}):"
+            ]
+            for cx in accepted:
+                ts = cx.transfer_syntax[0] if cx.transfer_syntax else '?'
+                name = getattr(cx.abstract_syntax, 'name', None) or '?'
+                lines.append(
+                    f"    [accepted] {str(cx.abstract_syntax)} ({name}) -> {ts}"
+                )
+            for cx in rejected:
+                name = self._CTX_RESULT_NAMES.get(
+                    cx.result, hex(cx.result) if cx.result is not None else '?')
+                lines.append(f"    [rejected: {name}] {str(cx.abstract_syntax)}")
+            logger.info('\n'.join(lines))
+        except Exception:
+            logger.debug(
+                "Failed to log association context summary", exc_info=True
+            )
     
     def _handle_association_released(self, event):
         """Handle association released event."""
