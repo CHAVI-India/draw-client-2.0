@@ -249,3 +249,71 @@ Note that this is only required if the C-MOVE service is used. You can add multi
 
 If the extra hosts parameter is used in the application the remote service should be identified by the hostname instead of the IP Address.
 
+
+# DICOM Conformance Statement
+
+What this DICOM server supports, in standard terms (PS3.4/PS3.5). Keep this in sync
+with `docs/DICOM_SERVICE_SEPARATION_PLAN.md` §4.14.
+
+**Application Entity:** `DRAW_SCP` (configurable in *DICOM server config*), TCP port
+11112 (configurable), no TLS. Implementation Class UID
+**1.2.826.0.1.3680043.9.9999.1.1**, Implementation Version Name **DRAWS** — a stable
+self-defined identity (the 9999 segment marks an unregistered self-defined UID base);
+it does not change when the underlying pynetdicom library is upgraded.
+
+**SOP classes (inbound, SCP role):**
+- *Storage SCP:* **all storage SOP classes** (CT, MR, US, DX, SC, Secondary Capture,
+  RT structures/plans/dose, structured reports, enhanced variants, … — every class in
+  pynetdicom's `AllStoragePresentationContexts`). "Abstract syntax not supported"
+  (result 3) is not producible on this AE while Query/Retrieve is enabled.
+- *Verification SCP (C-ECHO):* 1.2.840.10008.1.1.
+- *Query/Retrieve SCP:* Patient Root (1.2.840.10008.5.1.4.1.2.1.{1,2,3} =
+  C-FIND/C-MOVE/C-GET) and Study Root (1.2.840.10008.5.1.4.1.2.2.{1,2,3} =
+  C-FIND/C-MOVE/C-GET). Patient-Only and Study/Patient/Compound Root models:
+  **not supported**.
+
+**Transfer syntaxes (accepted, per context):**
+
+| Syntax | UID | Default |
+|---|---|---|
+| Implicit VR Little Endian | 1.2.840.10008.1.2 | on (mandatory fallback; cannot be disabled) |
+| Explicit VR Little Endian | 1.2.840.10008.1.2.1 | on |
+| JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 | on |
+| JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 | on |
+| JPEG Lossless legacy (Process 14) | 1.2.840.10008.1.2.4.57 | on |
+| JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 | off |
+| RLE Lossless | 1.2.840.10008.1.2.5 | off |
+| Explicit VR Big Endian (retired) | 1.2.840.10008.1.2.2 | off |
+
+**Not supported:** JPEG Extended (Process 2/4, 1.2.840.10008.1.2.4.51), JPEG 2000
+lossy-capable (1.2.840.10008.1.2.4.91), Deflated Explicit VR Little Endian
+(1.2.840.10008.1.2.1.99). If a peer's only viable encoding is an unsupported one
+(e.g. JPEG Extended-only, lossy JPEG 2000-only), it cannot send here; the standard
+remedy is the fallback to Implicit VR Little Endian, which every sender must be able
+to offer.
+
+**C-STORE policy (PS3.4 B.4.3.2 storage-SCP conformance):** storage level 2 — the
+received data set is stored as received; no elements are coerced, no private or
+optional attributes are discarded, and no B000/B006/B007 warnings are returned.
+Duplicates (same SOP Instance UID) **replace** the stored instance (upsert). Failed
+C-STORE responses carry an Error Comment (and, for the SOP-class-mismatch case, an
+Offending Element) so the sender's association log explains the refusal.
+**Lossy Image Compression (0028,2110):** never validated, never rejected; lossy series
+are accepted when a lossy transfer syntax is enabled and stored as sent; lossiness is
+one-way and is never corrected or re-encoded (de-identification writes a separate
+copy; the stored original is untouched). Series-completion detection is heuristic
+(association close) — the server assumes each series arrives within a single
+association per modality, and a series already triggered for processing is never
+triggered a second time.
+
+**C-GET SCP:** supported on the same AE title; the C-GET-SCU must include the
+SCP/SCU Role Selection item on the storage classes (PS3.4 requirement). Storage
+contexts are role-dual (`scu_role=True, scp_role=True`), so plain C-STORE push and
+C-GET coexist on the same AE title.
+
+**C-MOVE SCP:** supported. The move destination is resolved from the registered
+remote nodes (`RemoteDicomNode.incoming_ae_title`); unknown destinations get **A801**.
+Reverse-direction dependency: the requesting system must be reachable and registered
+for incoming C-STORE.
+
+**Storage Commitment (N-CREATE):** not supported (explicit non-goal).

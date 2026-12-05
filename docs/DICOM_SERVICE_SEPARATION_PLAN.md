@@ -805,15 +805,18 @@ Docker**:
 ### 4.14 Conformance statement (current situation — draft for integration docs)
 
 Per the SOP-class/transfer-syntax guide, a storage-SCP conformance statement must answer
-*which SOP classes, in which role, with which transfer syntaxes*. Draft (Phase 3 publishes
-this in `docker_install/README.md` / `CONFIG_SETTINGS_GUIDE.md`; it describes the
-current code after the P0 conformance fixes (F20/F21/F25 plus the lossless-JPEG
-import-clarity fix; F26's stable-UID item is still open):
+*which SOP classes, in which role, with which transfer syntaxes*. Published (F17) in
+`docker_install/README.md` ("DICOM Conformance Statement" section) and
+`dicom_server/CONFIG_SETTINGS_GUIDE.md`; it describes the current code after the P0
+conformance fixes (F20/F21/F25, the lossless-JPEG import-clarity fix, and F26's stable
+implementation identity) and the P1 fixes (F16 error comments, F18 series-trigger
+dedup guard):
 
 > **Application Entity:** `DRAW_SCP` (configurable via *DICOM server config*), port 11112
 > (configurable), TCP, no TLS. Implementation Class UID
-> **1.2.826.0.1.3680043.9.3811.3.0.4**, Implementation Version Name **PYNETDICOM_304**
-> (pynetdicom 3.0.4 defaults; F26 proposes a stable self-defined UID).
+> **1.2.826.0.1.3680043.9.9999.1.1**, Implementation Version Name **DRAWS** — a
+> stable self-defined identity (F26; the 9999 segment marks an unregistered
+> self-defined UID base), so it no longer changes when pynetdicom is upgraded.
 >
 > **SOP classes (inbound, SCP role):**
 > - *Storage SCP:* **all storage SOP classes** (CT, MR, US, DX, SC, Secondary Capture,
@@ -847,7 +850,9 @@ import-clarity fix; F26's stable-UID item is still open):
 >
 > **C-STORE policy (PS3.4 B.4.3.2 storage-SCP conformance):** storage level 2 — the
 > received data set is stored as received; no elements are coerced, no private or
-> optional attributes are discarded; we never return B000/B006/B007 warnings. Duplicates
+> optional attributes are discarded; we never return B000/B006/B007 warnings. Failed
+> C-STORE responses carry an Error Comment (and, for the SOP-class-mismatch case, an
+> Offending Element) so the sender's log explains the refusal (F16). Duplicates
 > (same SOP Instance UID) **replace** the stored instance (upsert). **Lossy Image
 > Compression (0028,2110):** never validated, never rejected; lossy-compressed series
 > are accepted when a lossy transfer syntax is enabled and stored as sent; lossiness is
@@ -1142,8 +1147,8 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 
 | ID | Item (one line) | Where | Source |
 |---|---|---|---|
-| **F17** | Publish the §4.14 conformance statement (SOP classes by role, transfer syntaxes with defaults, storage level 2 / no-coercion / no-B000, duplicate-replace, lossy-0028,2110 policy, no Storage Commitment, called-AE leniency) in `docker_install/README.md` + `CONFIG_SETTINGS_GUIDE.md` — together with the other Phase 3 doc updates (standalone service, `docker_install/README.md`, `QUERY_RETRIEVE_SETUP.md`) and the removal of the deprecated start/stop UI buttons (`service_control` is read-only). | docs (Phase 3) | §4.11 (F17), §5, §7 |
-| **F26** | Implementation identity is pynetdicom's default (class UID …3811.3.0.4, PYNETDICOM_304) and changes with each upgrade: optionally set a stable self-defined `implementation_class_uid`/`implementation_version_name` on the AE and document the pair in §4.14. | `dicom_server/dicom_scp_service.py` | §4.15 (F26) |
+| **F17** | ✅ Conformance statement published (this commit): the full §4.14 statement (SOP classes by role, transfer syntaxes with defaults, storage level 2 / no-coercion / no-B000, duplicate-replace, lossy-0028,2110 policy, F16 error comments, F18 single-association heuristic, no Storage Commitment, called-AE leniency) now also lives in `docker_install/README.md` ("DICOM Conformance Statement") and `dicom_server/CONFIG_SETTINGS_GUIDE.md` ("Conformance Statement"). The remaining Phase 3 items in this row — the other doc updates (standalone service in `docker_install/README.md`, `QUERY_RETRIEVE_SETUP.md`) and removing the deprecated start/stop UI buttons (`service_control` read-only) — stay open under Phase 3. | docs (Phase 3, partially done) | §4.11 (F17), §4.14, §5, §7 |
+| **F26** | ✅ DONE (this commit). The SCP AE now sets a stable self-defined identity — Implementation Class UID `1.2.826.0.1.3680043.9.9999.1.1`, Version Name `DRAWS` (`DicomSCPService._set_implementation_identity`, tested in `test_scp_conformance.py`) — replacing pynetdicom's upgrade-volatile defaults; the pair is documented in §4.14 and both integration docs. | `dicom_server/dicom_scp_service.py` | §4.15 (F26) |
 | — | Outbound push currently proposes *all* transfer syntaxes per SOP class (association-request bloat; harmless — the receiver picks). Optional: constrain to the configured accept-set. | `dicom_server/cstore_push_service.py` (+ F12 `_required_storage_contexts`) | §4.14 (outbound note) |
 
 ### A.5 — P4: deferred / cleanup
@@ -1162,9 +1167,12 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
    regression tests in `tests/test_scp_conformance.py`: lossless-JPEG C-STORE accepted on
    4.70, C-STORE-with-role-selection accepted while C-GET is on, and a C-MOVE
    round-trip to an in-process `storescp`.
-2. **One commit:** F22 + F23 + F24 (association observability, small handlers + config
-   wiring).
-3. **One commit:** F16 + F18 (C-STORE error comments; series-trigger guard).
-4. **Docs commit:** F17 + F26 (+ the optional outbound-TS narrowing if wanted).
+2. **One commit (DONE):** F22 + F23 + F24 (association observability, small handlers +
+   config wiring; tests in `tests/test_association_observability.py`).
+3. **One commit (DONE):** F16 + F18 (C-STORE error comments; series-trigger guard;
+   tests in `tests/test_cstore_errors_and_series_guard.py`).
+4. **Docs commit (DONE):** F17 + F26 (conformance statement published to
+   `docker_install/README.md` + `CONFIG_SETTINGS_GUIDE.md`; stable implementation
+   identity on the SCP AE). The optional outbound-TS narrowing stays open.
 5. F15 and F5 as their own small tickets; P4 cleanups ride along with any touch of
    `c_move_handler.py`.

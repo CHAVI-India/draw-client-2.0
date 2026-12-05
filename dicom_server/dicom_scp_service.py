@@ -91,7 +91,10 @@ class DicomSCPService:
             
             # Create Application Entity
             self.ae = AE(ae_title=self.config.ae_title)
-            
+
+            # F26: stable implementation identity (see _set_implementation_identity)
+            self._set_implementation_identity()
+
             # Configure supported SOP classes
             self._configure_sop_classes()
             
@@ -168,6 +171,18 @@ class DicomSCPService:
             logger.error(f"Failed to get fresh config: {str(e)}")
             return self.config  # Fallback to cached config
     
+    # F26: stable implementation identity (PS3.5 Annex U). pynetdicom's
+    # defaults (1.2.826.0.1.3680043.9.3811.3.0.4 / PYNETDICOM_304) change with
+    # every pynetdicom upgrade, so a peer's log matched against the
+    # conformance statement (plan S4.14) would go stale. The 9999 segment
+    # marks a self-defined (unregistered) UID base.
+    IMPLEMENTATION_CLASS_UID = '1.2.826.0.1.3680043.9.9999.1.1'
+    IMPLEMENTATION_VERSION_NAME = 'DRAWS'
+
+    def _set_implementation_identity(self):
+        self.ae.implementation_class_uid = self.IMPLEMENTATION_CLASS_UID
+        self.ae.implementation_version_name = self.IMPLEMENTATION_VERSION_NAME
+
     def _configure_sop_classes(self):
         """
         Configure supported SOP classes based on configuration.

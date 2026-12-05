@@ -338,3 +338,26 @@ class ImplicitVrRequiredTest(TestCase):
         cfg.support_explicit_vr_little_endian = True
         cfg.save()  # must not raise
         self.assertTrue(cfg.support_explicit_vr_little_endian)
+
+
+class ImplementationIdentityTest(SimpleTestCase):
+    """F26: the SCP AE presents a stable, self-defined implementation
+    identity (PS3.5 Annex U), not pynetdicom's upgrade-volatile defaults."""
+
+    def test_stable_identity_set_on_ae(self):
+        svc = _make_service()
+        svc.ae = AE('DRAW_SCP')
+        svc._set_implementation_identity()
+        self.assertEqual(svc.ae.implementation_class_uid,
+                         '1.2.826.0.1.3680043.9.9999.1.1')
+        self.assertEqual(svc.ae.implementation_version_name, 'DRAWS')
+
+    def test_identity_differs_from_pynetdicom_defaults(self):
+        svc = _make_service()
+        svc.ae = AE('DRAW_SCP')
+        self.assertNotEqual(svc.IMPLEMENTATION_CLASS_UID,
+                            svc.ae.implementation_class_uid,
+                            'must not rely on the pynetdicom default')
+        svc._set_implementation_identity()
+        self.assertNotEqual(svc.ae.implementation_class_uid,
+                            '1.2.826.0.1.3680043.9.3811.3.0.4')

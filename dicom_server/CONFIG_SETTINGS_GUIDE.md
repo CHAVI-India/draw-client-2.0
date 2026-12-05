@@ -104,6 +104,36 @@ These settings are loaded once at service initialization and require a full serv
 - **`log_connection_attempts`** - Log connection attempts
 - **`enable_performance_metrics`** - Track performance metrics
 
+## Conformance Statement
+
+What the DICOM server presents on the wire (PS3.4/PS3.5), for integration with
+external systems. The full statement, kept in sync, lives in
+`docker_install/README.md` ("DICOM Conformance Statement") and
+`docs/DICOM_SERVICE_SEPARATION_PLAN.md` §4.14.
+
+- **Identity:** AE title `DRAW_SCP` (configurable), port 11112 (configurable), TCP,
+  no TLS. Implementation Class UID **1.2.826.0.1.3680043.9.9999.1.1**,
+  Implementation Version Name **DRAWS** (stable self-defined identity; independent of
+  the pynetdicom version in use).
+- **SOP classes:** all storage SOP classes (Storage SCP), C-ECHO (1.2.840.10008.1.1),
+  and C-FIND/C-MOVE/C-GET on Patient Root (…4.1.2.1.{1,2,3}) and Study Root
+  (…4.1.2.2.{1,2,3}) when Query/Retrieve is enabled. Patient-Only and
+  Study/Patient/Compound Root models are not supported.
+- **Transfer syntaxes:** Implicit VR LE (on, mandatory, cannot be disabled),
+  Explicit VR LE (on), JPEG Baseline 4.50 lossy (on), JPEG Lossless 4.70 + legacy
+  4.57 (on), JPEG 2000 Lossless Only 4.90 (off), RLE 1.2.5 (off), Explicit VR BE
+  1.2.2 retired (off). Not supported: JPEG Extended 4.51, JPEG 2000 lossy-capable
+  4.91, Deflated Explicit VR LE 1.2.1.99.
+- **C-STORE:** storage level 2 (no coercion, no private-attribute stripping, no
+  B000/B006/B007 warnings); duplicate SOP Instance UIDs replace the stored instance;
+  failures return an Error Comment (plus Offending Element for SOP-class mismatch);
+  Lossy Image Compression (0028,2110) is never validated or rejected; series
+  completion is heuristic (association close, one association per modality assumed,
+  already-triggered series are never re-triggered).
+- **C-GET:** supported on the same AE; SCUs must include SCP/SCU Role Selection on
+  storage contexts. **C-MOVE:** destination from the registered remote nodes; unknown
+  destinations get A801. **Storage Commitment (N-CREATE):** not supported.
+
 ## How to Apply Configuration Changes
 
 ### For Hot-Reload Settings
