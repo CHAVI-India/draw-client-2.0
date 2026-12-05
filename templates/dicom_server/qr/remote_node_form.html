@@ -182,6 +182,17 @@
                         <p class="text-xs text-gray-500 mt-3 bg-yellow-50 border border-yellow-200 rounded p-2">
                             <strong>Note:</strong> These settings indicate what the remote server allows US to do. If the remote server needs to query/retrieve files FROM our server, they must configure our server as a remote node on their system.
                         </p>
+                        {% if form.supports_c_move.value and (not form.incoming_ae_title.value or not form.allow_incoming.value) %}
+                        <p class="text-xs text-yellow-700 mt-3 bg-yellow-50 border border-yellow-200 rounded p-2">
+                            <strong>C-MOVE warning (reverse direction):</strong> C-MOVE is enabled, but the
+                            reverse direction is not fully registered: a C-MOVE retrieve only succeeds if
+                            the remote sends the matched instances back to our DICOM listener. For that,
+                            set this node's <em>Incoming AE Title</em> (and <em>Allow Incoming C-STORE</em>)
+                            in the section above, and make sure the node can reach our listener port over
+                            the network (verify with a C-ECHO from the remote side before relying on
+                            C-MOVE).
+                        </p>
+                        {% endif %}
                     </div>
                     
                     <!-- C-MOVE Specific Setting -->

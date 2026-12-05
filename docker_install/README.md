@@ -170,6 +170,49 @@ schema work. The wait is bounded by `MIGRATE_LOCK_TIMEOUT` (default 1800s) and
 fails with an explicit message rather than hanging forever. On SQLite the lock
 is skipped and `migrate` runs directly.
 
+# DICOM service (standalone process)
+
+All DICOM roles run in a dedicated service, **not** in the web app or in
+Celery: the `dicom-scp` container is `python -m dicom_server.dicom_service`
+— the DICOM listener (C-STORE/C-FIND/C-GET/C-MOVE SCP on the configured
+port, default 11112) plus the job poller that executes the operations the
+web UI queues (`DicomConnectionTest` C-ECHO, `DicomQuery` C-FIND,
+`DicomRetrieveJob` C-MOVE/C-GET, `DicomPushJob` push). The web UI only
+creates job rows and polls their status; no DIMSE happens inside an HTTP
+request. See `dicom_server/QUERY_RETRIEVE_SETUP.md` for the Q/R interface
+and the C-MOVE reverse-direction requirement.
+
+- Compose: `docker compose up -d dicom-scp` (it starts automatically with
+  the stack; healthcheck = TCP connect to port 11112). It **requires**
+  `db`, `migrate`, `memcached` and `rabbitmq` — the listener uses the
+  Django cache for AE validation and queues Celery work for the
+  processing chain; with either backend down, inbound associations are
+  rejected and chain triggers are lost.
+- Logs: `docker logs -f dicom-scp` (association + handler lines).
+- Stop/start: `docker compose stop|start dicom-scp`. The UI's service
+  status panel is read-only (heartbeat only); there are no start/stop
+  buttons in the web UI by design — process supervision belongs to the
+  deploy layer.
+- Bare metal / non-Docker: the entry point has no Docker dependency, so
+  the identical process runs anywhere with the same environment
+  (settings, DB, cache, broker, storage volume):
+
+  ```bash
+  cd /opt/draw-client && venv/bin/python -m dicom_server.dicom_service
+  ```
+
+  In production supervise it with a `systemd` unit (`Restart=always`,
+  `ExecStart=/opt/draw-client/venv/bin/python -m dicom_server.dicom_service`,
+  `After=network.target postgresql.service`). Verify exactly one listener
+  on the configured port: `ss -ltnp | grep 11112`.
+- Optional tuning env vars (defaults are fine):
+  `DICOM_QR_POLL_INTERVAL` (poller idle sleep, s; default 1.5),
+  `DICOM_QR_WORKERS` (concurrent job workers; default 2),
+  `DICOM_JOB_STALE_SECONDS` (stale-claim timeout; default 1800).
+- A stopped service does not fail the web app: queued job rows stay
+  `pending` and are picked up when the service starts again; the UI shows
+  the service as down via the status panel.
+
 ## Long migrations and maintenance windows
 
 `dicom_handler` migration `0057` merges duplicate study/series/instance rows and

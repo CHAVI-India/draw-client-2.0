@@ -65,23 +65,16 @@
             </div>
         </div>
 
-        <!-- Service Control Buttons -->
-        <div class="flex space-x-3">
-            <form method="post" action="{% url 'dicom_server:service_control' %}" class="inline">
-                {% csrf_token %}
-                {% if service_status.is_running %}
-                    <button type="submit" name="action" value="stop" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition">
-                        Stop Service
-                    </button>
-                    <button type="submit" name="action" value="restart" class="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 transition">
-                        Restart Service
-                    </button>
-                {% else %}
-                    <button type="submit" name="action" value="start" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition">
-                        Start Service
-                    </button>
-                {% endif %}
-            </form>
+        <!-- Service is a standalone process: no in-UI start/stop (supervised
+             by Docker/systemd) -->
+        <div class="bg-gray-50 border border-gray-200 rounded-lg p-3">
+            <p class="text-xs text-gray-600">
+                The DICOM service is a standalone process
+                (<code>python -m dicom_server.dicom_service</code>) supervised by the
+                container runtime / OS — this page shows its status only. To restart
+                it: <code>docker compose restart dicom-scp</code> (Docker) or
+                <code>systemctl restart dicom-scp</code> (systemd).
+            </p>
         </div>
     </div>
 

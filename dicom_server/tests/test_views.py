@@ -59,6 +59,18 @@ class DashboardViewTestCase(TestCase):
         response = self.client.get(reverse('dicom_server:dashboard'))
         self.assertEqual(response.status_code, 200)
 
+    def test_dashboard_has_no_service_control_buttons(self):
+        """F17: the deprecated start/stop/restart buttons are gone — the DICOM
+        service is a standalone process supervised by Docker/systemd, and the
+        dashboard shows status only (the service_control URL is not referenced
+        by any template)."""
+        self.client.login(username='testuser', password='testpass123')
+        response = self.client.get(reverse('dicom_server:dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'service_control')
+        self.assertNotContains(response, 'Stop Service')
+        self.assertNotContains(response, 'Start Service')
+
 
 class ConfigurationViewTestCase(TestCase):
     """Test configuration view."""
@@ -141,7 +153,12 @@ class ConfigurationViewTestCase(TestCase):
 
 
 class ServiceControlViewsTestCase(TestCase):
-    """Test service control views (start/stop/restart)."""
+    """Test the (deprecated, read-only) service_control endpoint.
+
+    The DICOM service is a standalone process supervised by Docker/systemd;
+    the URL remains only so old bookmarks/POSTs get a clear message instead
+    of an error. These tests pin the auth requirement on that endpoint.
+    """
     
     def setUp(self):
         """Set up test data."""

@@ -701,6 +701,7 @@ class LiveDicomServiceTest(TestCase):
             from dicom_server.models import (
                 DicomConnectionTest, DicomPushJob, DicomQuery, DicomQueryResult,
                 DicomRetrieveJob, DicomServerConfig, DicomServiceStatus,
+                DicomTransaction,
             )
             prefix = UID_ROOT
             committed(lambda: (
@@ -709,6 +710,7 @@ class LiveDicomServiceTest(TestCase):
                 DicomRetrieveJob.objects.all().delete(),
                 DicomPushJob.objects.all().delete(),
                 DicomConnectionTest.objects.all().delete(),
+                DicomTransaction.objects.all().delete(),
                 DICOMInstance.objects.filter(
                     sop_instance_uid__startswith=prefix).delete(),
                 DICOMSeries.objects.filter(

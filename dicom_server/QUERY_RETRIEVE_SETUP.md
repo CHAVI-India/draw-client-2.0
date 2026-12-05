@@ -3,6 +3,27 @@
 ## Overview
 Complete DICOM Query/Retrieve (C-FIND/C-MOVE/C-GET) interface for querying and retrieving DICOM data from remote PACS and modalities.
 
+## Current architecture (2026-12 update — read this first)
+
+The original implementation ran C-FIND/C-MOVE/C-GET inside the web request
+thread (blocking HTTP calls). That is gone:
+
+- The DICOM roles now run in a **standalone service process**
+  (`python -m dicom_server.dicom_service`; container `dicom-scp` under
+  Docker): the SCP listener (C-STORE/C-FIND/C-GET/C-MOVE SCP) plus a job
+  poller.
+- The web UI **queues job rows** instead of performing DIMSE itself:
+  `DicomConnectionTest` (C-ECHO), `DicomQuery` (C-FIND), `DicomRetrieveJob`
+  (C-MOVE/C-GET), `DicomPushJob` (C-STORE push). Templates poll the job rows
+  via the status endpoints and show progress without holding an HTTP request.
+- Retrieved instances land through the normal SCP pipeline (C-STORE into the
+  storage directory + DB registration), so everything below about storage and
+  `dicom_handler` pickup still applies.
+
+The "Next Steps" section further down predates this change — all of it was
+completed (migrations exist, navigation is in place, the interface is in
+production); it is kept only as historical reference.
+
 ## ✅ Completed Components
 
 ### 1. Database Models (`models.py`)
@@ -181,6 +202,25 @@ Retrieved DICOM files are stored in the configured storage directory and will be
 - Verify move destination AE title matches local config
 - Check storage permissions
 - Monitor retrieve job status for errors
+
+### C-MOVE reverse direction (F15)
+C-MOVE is a two-direction transfer: *we ask the remote to move matched
+instances to a destination* — and that destination is **our own DICOM
+listener**. The remote can only send to us if:
+
+1. This node's **Incoming AE Title** (the AE the remote uses when sending to
+   us) is set, with **Allow Incoming C-STORE** enabled, and the node
+   **active** — the listener rejects C-STOREs from unlisted calling AEs.
+2. The remote has a **network route to our listener port** (firewall, Docker
+   port mapping). C-MOVE sub-operation associations are opened *by the
+   remote, towards us* — an asymmetric block fails only at transfer time.
+3. Quick verification: run a C-ECHO **from the remote side** to our listener
+   (`echoscu -S our-host:listener-port -aec <our AE> -aet <remote's incoming
+   AE>`); if the echo succeeds, C-MOVE sub-operations can connect too.
+
+The remote node form now shows an inline warning when C-MOVE is enabled but
+the reverse direction is not fully registered (incoming AE missing or
+"Allow Incoming C-STORE" off).
 
 ## Notes
 
