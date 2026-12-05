@@ -762,7 +762,16 @@ class DicomSCPService:
         result = finalize_series_for_ae_title(calling_ae)
         
         if result.get('triggered_series'):
-            logger.info(f"Finalized series on association release: {result['triggered_series']['series_uid'][:8]}...")
+            # 'triggered' results carry series_uid; 'skipped_duplicate' /
+            # 'error' results do not - log defensively (any result here is a
+            # valid, already-handled outcome).
+            info = result['triggered_series']
+            series_ref = str(info.get('series_uid') or '')
+            logger.info(
+                f"Finalized series on association release: "
+                f"{(series_ref[:8] + '...') if series_ref else '?'} "
+                f"(trigger result: {info.get('status', 'unknown')})"
+            )
     
     def _handle_association_aborted(self, event):
         """Handle association aborted event."""
@@ -786,7 +795,13 @@ class DicomSCPService:
         result = finalize_series_for_ae_title(calling_ae)
         
         if result.get('triggered_series'):
-            logger.info(f"Finalized series on association abort: {result['triggered_series']['series_uid'][:8]}...")
+            info = result['triggered_series']
+            series_ref = str(info.get('series_uid') or '')
+            logger.info(
+                f"Finalized series on association abort: "
+                f"{(series_ref[:8] + '...') if series_ref else '?'} "
+                f"(trigger result: {info.get('status', 'unknown')})"
+            )
     
     def _handle_c_echo(self, event):
         """

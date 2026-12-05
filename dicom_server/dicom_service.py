@@ -292,12 +292,12 @@ def _refresh_claim_loop(row, stop_event):
 def _run_connection_test(row, worker_id):
     # Fresh service instance per job -> fresh AE (no stale state across
     # hours of poller life; config may have changed since the last job).
-    qr = DicomQueryRetrieveService()
+    qr = DicomQueryRetrieveService(remote_node=row.node)
     qr.test_connection(row.node, node_test=row)
 
 
 def _run_query(row, worker_id):
-    qr = DicomQueryRetrieveService()
+    qr = DicomQueryRetrieveService(remote_node=row.remote_node)
     try:
         qr.query(
             remote_node=row.remote_node,
@@ -312,7 +312,7 @@ def _run_query(row, worker_id):
 
 
 def _run_retrieve(row, worker_id):
-    qr = DicomQueryRetrieveService()
+    qr = DicomQueryRetrieveService(remote_node=row.remote_node)
     if row.retrieve_method == 'C-MOVE':
         qr.retrieve_move(
             remote_node=row.remote_node,

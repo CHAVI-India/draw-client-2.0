@@ -21,6 +21,7 @@ from pynetdicom.sop_class import (
     PatientStudyOnlyQueryRetrieveInformationModelMove,
     PatientRootQueryRetrieveInformationModelGet,
     StudyRootQueryRetrieveInformationModelGet,
+    PatientStudyOnlyQueryRetrieveInformationModelGet,
 )
 from pynetdicom.presentation import build_context
 from pydicom.dataset import Dataset
@@ -50,15 +51,22 @@ class DicomQueryRetrieveService:
     Provides methods to query and retrieve DICOM data from remote nodes.
     """
     
-    def __init__(self):
+    def __init__(self, remote_node=None):
         """Initialize the Query/Retrieve service.
 
         The Application Entity is created lazily on first use so that a
         long-lived service instance (poller) never carries a stale AE,
         and construction is skipped entirely when the service is only
         used for its non-network helpers.
+
+        ``remote_node`` (a RemoteDicomNode, usually the job's node) is used
+        to size the presentation-context list: the Move/Get contexts are
+        limited to the node's Query/Retrieve Information Model so the
+        requested list stays under the 128-context DICOM limit once the
+        120 storage contexts are included (F27).
         """
         self._ae = None
+        self._remote_node = remote_node
     
     @property
     def ae(self):
@@ -90,27 +98,88 @@ class DicomQueryRetrieveService:
         # Add presentation context for C-ECHO (Verification)
         self.ae.add_requested_context(Verification, transfer_syntaxes)
         
-        # Add presentation contexts for C-FIND
+        # Add presentation contexts for C-FIND (all models: the query level
+        # is chosen per job).
         self.ae.add_requested_context(PatientRootQueryRetrieveInformationModelFind, transfer_syntaxes)
         self.ae.add_requested_context(StudyRootQueryRetrieveInformationModelFind, transfer_syntaxes)
         self.ae.add_requested_context(PatientStudyOnlyQueryRetrieveInformationModelFind, transfer_syntaxes)
         
-        # Add presentation contexts for C-MOVE
-        self.ae.add_requested_context(PatientRootQueryRetrieveInformationModelMove, transfer_syntaxes)
-        self.ae.add_requested_context(StudyRootQueryRetrieveInformationModelMove, transfer_syntaxes)
-        self.ae.add_requested_context(PatientStudyOnlyQueryRetrieveInformationModelMove, transfer_syntaxes)
+        # Move/Get contexts: only the node's Query/Retrieve Information
+        # Model (the UI exposes study / patient / patient-study per node).
+        # Without the node we fall back to the Study Root model — still
+        # well under the 128-context limit once storage contexts are added.
+        model = getattr(self._remote_node, 'query_retrieve_model', '') or 'study'
+        move_class, get_class = self._node_retrieve_classes(model)
+        self.ae.add_requested_context(move_class, transfer_syntaxes)
+        self.ae.add_requested_context(get_class, transfer_syntaxes)
         
-        # Add presentation contexts for C-GET
-        self.ae.add_requested_context(PatientRootQueryRetrieveInformationModelGet, transfer_syntaxes)
-        self.ae.add_requested_context(StudyRootQueryRetrieveInformationModelGet, transfer_syntaxes)
-        
-        # Storage SCP contexts: C-GET delivers instances via C-STORE
-        # sub-operations on the same association, so the SCU must be able to
-        # accept them as a storage SCP.
+        # F27: C-GET delivers instances via C-STORE sub-operations on the
+        # SAME association, and the remote C-GET-SCP only has the SCU role
+        # for a storage context that we *requested* on this association.
+        # (The old code registered them as *supported* contexts — inert on
+        # an outbound association, so every outbound C-GET failed with
+        # A702 "no context for the SCU role" at the first sub-operation.)
+        # pynetdicom's requested-context limit is 128: 1 (echo) + 3 (find)
+        # + 2 (move/get for the node model) + 120 (storage) = 126.
+        storage_ts = self._configured_storage_transfer_syntaxes()
+        if storage_ts:
+            self.ae.transfer_syntaxes = storage_ts
         for context in StoragePresentationContexts:
-            self.ae.add_supported_context(context.abstract_syntax, transfer_syntaxes)
+            self.ae.add_requested_context(context.abstract_syntax)
         
-        logger.info(f"Query/Retrieve service initialized with AE title: {ae_title}")
+        logger.info(f"Query/Retrieve service initialized with AE title: {ae_title} "
+                    f"({len(self.ae.requested_contexts)} requested contexts)")
+    
+    @staticmethod
+    def _node_retrieve_classes(model):
+        """Move/Get abstract syntaxes for a node's Q/R information model."""
+        classes = {
+            'patient': (PatientRootQueryRetrieveInformationModelMove,
+                        PatientRootQueryRetrieveInformationModelGet),
+            'patient_study': (PatientStudyOnlyQueryRetrieveInformationModelMove,
+                              PatientStudyOnlyQueryRetrieveInformationModelGet),
+        }
+        return classes.get(model,
+                           (StudyRootQueryRetrieveInformationModelMove,
+                            StudyRootQueryRetrieveInformationModelGet))
+    
+    @staticmethod
+    def _configured_storage_transfer_syntaxes():
+        """Storage transfer syntaxes from the DICOM server config.
+
+        Mirrors DicomSCPService._configure_transfer_syntaxes so the C-GET
+        sub-operation contexts accept the same set the listener stores.
+        """
+        # Same UIDs and (deliberately non-obvious) aliases as
+        # DicomSCPService._configure_transfer_syntaxes.
+        from pydicom.uid import (
+            JPEGBaseline8Bit as JPEGBaseline,
+            JPEGLossless as JPEGLosslessLegacy,   # 1.2.840.10008.1.2.4.57
+            JPEGLosslessSV1 as JPEGLossless,      # 1.2.840.10008.1.2.4.70
+            JPEG2000Lossless,
+            RLELossless,
+        )
+        try:
+            config = DicomServerConfig.objects.get(pk=1)
+        except DicomServerConfig.DoesNotExist:
+            return []
+        transfer_syntaxes = []
+        if config.support_implicit_vr_little_endian:
+            transfer_syntaxes.append(ImplicitVRLittleEndian)
+        if config.support_explicit_vr_little_endian:
+            transfer_syntaxes.append(ExplicitVRLittleEndian)
+        if config.support_explicit_vr_big_endian:
+            transfer_syntaxes.append(ExplicitVRBigEndian)
+        if config.support_jpeg_baseline:
+            transfer_syntaxes.append(JPEGBaseline)
+        if config.support_jpeg_lossless:
+            transfer_syntaxes.append(JPEGLossless)
+            transfer_syntaxes.append(JPEGLosslessLegacy)
+        if config.support_jpeg2000_lossless:
+            transfer_syntaxes.append(JPEG2000Lossless)
+        if config.support_rle_lossless:
+            transfer_syntaxes.append(RLELossless)
+        return transfer_syntaxes
     
     def _handle_cstore_subop(self, event):
         """

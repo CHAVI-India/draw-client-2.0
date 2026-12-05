@@ -32,6 +32,7 @@ from pynetdicom.sop_class import (
     SecondaryCaptureImageStorage,
     StudyRootQueryRetrieveInformationModelFind,
     StudyRootQueryRetrieveInformationModelMove,
+    StudyRootQueryRetrieveInformationModelGet,
     Verification,
 )
 from pydicom.uid import (
@@ -309,8 +310,129 @@ class CMoveRequestedContextsTest(SimpleTestCase):
             dest_server.shutdown()
 
 
+    def test_cmove_cancel_mid_transfer(self):
+        """F5: a C-CANCEL arriving mid-transfer must be honored.
+
+        The handler checks ``event.is_cancelled(event.request.MessageID)``
+        before each sub-operation (exactly as the production
+        ``c_move_handler`` does) and yields ``(0xFE00, None)`` once the cancel
+        is seen; the framework must then answer the requesting SCU with a
+        final C-MOVE-RSP of 0xFE00 and honest counters, and the remaining
+        instances must never reach the destination.
+        """
+        import threading as _threading
+
+        from pydicom import Dataset, FileMetaDataset
+        from pynetdicom.sop_class import CTImageStorage as CT
+
+        received = []
+        lock = _threading.Lock()
+
+        def _store(event):
+            with lock:
+                received.append(event.dataset.SOPInstanceUID)
+            return 0x0000
+
+        dest_ae = AE('DEST_SCP')
+        for cx in StoragePresentationContexts:
+            dest_ae.add_supported_context(cx.abstract_syntax)
+        dest_server = dest_ae.start_server(
+            ('127.0.0.1', 0), block=False,
+            evt_handlers=[(evt.EVT_C_STORE, _store)],
+        )
+        dest_addr = dest_server.server_address
+
+        archive = _make_service(enable_c_move=True, enable_c_find=False,
+                                enable_c_get=False)
+
+        instances = []
+        for i in range(4):
+            ds = Dataset()
+            ds.SOPClassUID = CT
+            ds.SOPInstanceUID = f'1.2.840.10008.5.1.4.1.1.7.{i}'
+            ds.StudyInstanceUID = '1.2.840.10008.5.1.4.1.1.7'
+            fm = FileMetaDataset()
+            fm.MediaStorageSOPClassUID = CT
+            fm.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+            fm.TransferSyntaxUID = ImplicitVRLittleEndian
+            ds.file_meta = fm
+            instances.append(ds)
+
+        def _move(event):
+            yield (dest_addr[0], dest_addr[1])
+            yield len(instances)
+            for ds in instances:
+                # The production F5 check (c_move_handler.handle_c_move):
+                # event.is_cancelled is a property that matches the cancel's
+                # Message ID Being Responded To against this C-MOVE's ID.
+                if event.is_cancelled:
+                    yield (0xFE00, None)
+                    return
+                time.sleep(0.25)  # give the C-CANCEL time to arrive
+                yield (0xFF00, ds)
+
+        archive_server = archive.ae.start_server(
+            ('127.0.0.1', 0), block=False,
+            evt_handlers=[(evt.EVT_C_MOVE, _move)],
+        )
+        archive_addr = archive_server.server_address
+        try:
+            client = AE('CANCEL_CLIENT')
+            client.add_requested_context(
+                StudyRootQueryRetrieveInformationModelMove
+            )
+            assoc = client.associate(archive_addr[0], archive_addr[1],
+                                     ae_title='TEST_SCP')
+            self.assertTrue(assoc.is_established)
+
+            def cancel_after_a_beat():
+                time.sleep(0.6)
+                assoc.send_c_cancel(
+                    1,
+                    query_model=StudyRootQueryRetrieveInformationModelMove,
+                )
+
+            t = _threading.Thread(target=cancel_after_a_beat)
+            t.start()
+            identifier = Dataset()
+            identifier.QueryRetrieveLevel = 'STUDY'
+            identifier.StudyInstanceUID = '1.2.840.10008.5.1.4.1.1.7'
+            pairs = list(assoc.send_c_move(
+                identifier, 'DEST_SCP',
+                StudyRootQueryRetrieveInformationModelMove,
+                msg_id=1,
+            ))
+            t.join()
+            self.assertTrue(pairs, 'expected a final C-MOVE response')
+            final = pairs[-1][0]
+            self.assertEqual(int(final.Status), 0xFE00,
+                             'a cancelled C-MOVE must end 0xFE00')
+            self.assertGreaterEqual(len(received), 1,
+                                    'some sub-operations should be delivered '
+                                    'before the cancel takes effect')
+            self.assertLess(len(received), len(instances),
+                            'instances after the cancel must not be sent')
+            completed = int(final.get('NumberOfCompletedSuboperations', 0))
+            # (0008,0054) is NumberOfRemainingSuboperations
+            remaining = int(final.get('NumberOfRemainingSuboperations', 0))
+            self.assertEqual(completed, len(received),
+                             'completed counter must match what the '
+                             'destination actually received')
+            self.assertEqual(remaining, len(instances) - completed,
+                             'remaining counter must account for the tail')
+        finally:
+            archive_server.shutdown()
+            dest_server.shutdown()
+
+
 class ImplicitVrRequiredTest(TestCase):
     """F25: Implicit VR Little Endian must not be disable-able."""
+
+    def setUp(self):
+        # A preserved test DB (--keepdb) may carry a pk=1 config committed
+        # by the live integration suite (it writes rows outside the test
+        # transaction so the service subprocess can see them).
+        DicomServerConfig.objects.filter(pk=1).delete()
 
     def test_clean_rejects_implicit_off(self):
         cfg = DicomServerConfig(pk=1, ae_title='TEST_SCP',
@@ -361,3 +483,90 @@ class ImplementationIdentityTest(SimpleTestCase):
         svc._set_implementation_identity()
         self.assertNotEqual(svc.ae.implementation_class_uid,
                             '1.2.826.0.1.3680043.9.3811.3.0.4')
+
+
+class QRRequestedContextsTest(TestCase):
+    """F27: outbound C-GET requires storage contexts in the *requested*
+    set of the QR SCU's AE.
+
+    pynetdicom only puts requested contexts on the wire of an outbound
+    association; supported contexts are inert there. The remote C-GET-SCP
+    needs the SCU role on a storage context we requested (with role
+    inversion via ext_neg) before it can send C-STORE sub-operations —
+    otherwise the first sub-operation fails and the C-GET ends A702.
+
+    The fix must also respect the 128-presentation-context DICOM limit
+    (1 echo + 3 find + 2 move/get for the node model + 120 storage).
+    """
+
+    def _service(self, model='study'):
+        from dicom_server.models import RemoteDicomNode
+        from dicom_server.query_retrieve_service import (
+            DicomQueryRetrieveService,
+        )
+        node = RemoteDicomNode(
+            name=f'qr-ctx-{model}',
+            host='127.0.0.1',
+            port=11112,
+            query_retrieve_model=model,
+        )
+        svc = DicomQueryRetrieveService(remote_node=node)
+        return svc.ae  # triggers lazy construction
+
+    def test_requested_count_within_dicom_limit(self):
+        ae = self._service()
+        self.assertLessEqual(
+            len(ae.requested_contexts), 128,
+            'DICOM allows at most 128 presentation contexts per '
+            'association (PS3.8 §9.2.2)')
+
+    def test_storage_contexts_are_requested(self):
+        ae = self._service()
+        requested = [cx.abstract_syntax for cx in ae.requested_contexts]
+        supported = set(cx.abstract_syntax for cx in ae.supported_contexts)
+        self.assertIn(CTImageStorage, requested,
+                      'C-GET sub-operation C-STOREs need requested '
+                      'storage contexts on the outbound association (F27)')
+        self.assertIn(MRImageStorage, requested)
+        # They must not merely be *supported* (inert on outbound associates)
+        self.assertNotIn(CTImageStorage, supported,
+                         'F27: storage contexts must be REQUESTED on the '
+                         'QR SCU\'s AE, not merely supported')
+        self.assertEqual(len(requested), len(set(requested)),
+                         'duplicate requested contexts')
+
+    def test_move_get_follow_node_model(self):
+        from pynetdicom.sop_class import (
+            PatientRootQueryRetrieveInformationModelGet,
+            PatientRootQueryRetrieveInformationModelMove,
+        )
+        ae = self._service('study')
+        requested = set(cx.abstract_syntax for cx in ae.requested_contexts)
+        self.assertIn(StudyRootQueryRetrieveInformationModelGet, requested)
+        self.assertIn(StudyRootQueryRetrieveInformationModelMove, requested)
+        self.assertNotIn(PatientRootQueryRetrieveInformationModelGet,
+                         requested,
+                         'node model is Study Root: Patient Root Get/Move '
+                         'must stay out of the requested set')
+
+        ae_p = self._service('patient')
+        requested_p = set(cx.abstract_syntax for cx in ae_p.requested_contexts)
+        self.assertIn(PatientRootQueryRetrieveInformationModelGet,
+                      requested_p)
+        self.assertIn(PatientRootQueryRetrieveInformationModelMove,
+                      requested_p)
+
+    def test_find_contexts_cover_all_models(self):
+        from pynetdicom.sop_class import (
+            PatientRootQueryRetrieveInformationModelFind,
+            PatientStudyOnlyQueryRetrieveInformationModelFind,
+        )
+        ae = self._service()
+        requested = set(cx.abstract_syntax for cx in ae.requested_contexts)
+        # Query level is chosen per job, so all three Find models stay in.
+        for cls in (
+            PatientRootQueryRetrieveInformationModelFind,
+            StudyRootQueryRetrieveInformationModelFind,
+            PatientStudyOnlyQueryRetrieveInformationModelFind,
+        ):
+            self.assertIn(cls, requested)

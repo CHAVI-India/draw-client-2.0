@@ -271,6 +271,10 @@ it does not change when the underlying pynetdicom library is upgraded.
   C-FIND/C-MOVE/C-GET) and Study Root (1.2.840.10008.5.1.4.1.2.2.{1,2,3} =
   C-FIND/C-MOVE/C-GET). Patient-Only and Study/Patient/Compound Root models:
   **not supported**.
+- *Query/Retrieve SCU (outbound retrieve jobs):* the retrieve association requests the
+  120-class standard storage set (configured accept transfer syntaxes) so a remote
+  C-GET-SCP can send C-STORE sub-operations, plus the node's C-MOVE/C-GET context and
+  the C-FIND models (≤ 128 presentation contexts per association).
 
 **Transfer syntaxes (accepted, per context):**
 

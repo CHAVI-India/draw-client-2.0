@@ -53,6 +53,9 @@ def _fake_event(calling_ae='MODALITY', sop_class=CT_STORAGE, move_destination=No
             StudyInstanceUID='1.2.3.4.5',
         ),
         move_destination=move_destination,
+        # pynetdicom's C-MOVE event carries the `is_cancelled` property
+        # (F5); the stand-in models the real contract.
+        is_cancelled=False,
         context=types.SimpleNamespace(transfer_syntax=ExplicitVRLittleEndian),
     )
 

@@ -8,10 +8,6 @@ import os
 from pathlib import Path
 
 from pydicom import dcmread
-from pydicom.dataset import Dataset
-from pynetdicom import AE
-from pynetdicom.sop_class import CTImageStorage, MRImageStorage, RTStructureSetStorage, RTPlanStorage, RTDoseStorage
-from pynetdicom import AllStoragePresentationContexts
 
 from dicom_handler.utils.log_masking import mask_sensitive_data
 
@@ -137,6 +133,32 @@ def handle_c_move(service, event):
         failure_count = 0
         
         for file_path in matches:
+            # F5: honor C-CANCEL (PS3.4 C.4.2.4.3). event.is_cancelled is a
+            # property that returns True once pynetdicom has recorded a
+            # C-CANCEL whose Message ID Being Responded To matches this
+            # C-MOVE's Message ID (it consumes the cancel on first read).
+            # When the peer cancels mid-transfer we stop the sub-operation
+            # stream and yield 0xFE00; the framework then responds with the
+            # final C-MOVE-RSP (Status 0xFE00, honest completed/failed/
+            # remaining counters).
+            if event.is_cancelled:
+                delivered = success_count + failure_count
+                logger.warning(
+                    f"C-CANCEL received from {calling_ae}; stopping C-MOVE "
+                    f"({delivered}/{len(matches)} sub-operations delivered)"
+                )
+                service._log_transaction(
+                    'C-MOVE',
+                    'ABORTED',
+                    event,
+                    patient_id=getattr(query_ds, 'PatientID', None),
+                    study_instance_uid=getattr(query_ds, 'StudyInstanceUID', None),
+                    series_instance_uid=getattr(query_ds, 'SeriesInstanceUID', None),
+                    error_message=f"C-CANCEL received after {delivered} sub-operations"
+                )
+                yield (0xFE00, None)
+                return
+
             try:
                 # Read the DICOM file; pynetdicom sends it via C-STORE
                 ds = dcmread(file_path)
@@ -331,59 +353,3 @@ def _get_destination_config(service, ae_title):
         logger.error(f"Error getting destination config: {str(e)}")
         return None
 
-
-def _send_file_to_destination(service, file_path, dest_ae, dest_host, dest_port):
-    """
-    Send a DICOM file to the destination AE using C-STORE.
-    
-    Args:
-        service: DicomSCPService instance
-        file_path: Path to DICOM file to send
-        dest_ae: Destination AE title
-        dest_host: Destination host/IP
-        dest_port: Destination port
-    
-    Returns:
-        int: DICOM status code
-    """
-    try:
-        # Read the DICOM file
-        ds = dcmread(file_path)
-        
-        # Create Application Entity for sending
-        ae = AE(ae_title=service.config.ae_title)
-        
-        logger.info(f"Creating AE for C-STORE to destination: {dest_ae} at {dest_host}:{dest_port}")
-        logger.info(f"Our AE Title: {service.config.ae_title}")
-        
-        # Add ALL storage presentation contexts
-        # AllStoragePresentationContexts is a list of PresentationContext objects
-        ae.requested_contexts = AllStoragePresentationContexts
-        
-        logger.info(f"Added {len(ae.requested_contexts)} presentation contexts")
-        logger.debug(f"Requested contexts: {[cx.abstract_syntax for cx in ae.requested_contexts[:5]]}...")
-        
-        # Associate with destination
-        logger.info(f"Attempting to associate with {dest_ae} at {dest_host}:{dest_port}")
-        assoc = ae.associate(dest_host, dest_port, ae_title=dest_ae)
-        
-        if assoc.is_established:
-            # Send the file
-            status = assoc.send_c_store(ds)
-            
-            # Release the association
-            assoc.release()
-            
-            if status:
-                logger.debug(f"C-STORE to {dest_ae} successful: {mask_sensitive_data(file_path, 'file_path')}")
-                return status.Status
-            else:
-                logger.error(f"C-STORE to {dest_ae} failed: {mask_sensitive_data(file_path, 'file_path')}")
-                return 0xC000  # Error
-        else:
-            logger.error(f"Failed to associate with {dest_ae} at {dest_host}:{dest_port}")
-            return 0xA801  # Refused: Move Destination unknown
-            
-    except Exception as e:
-        logger.error(f"Error sending file to destination: {str(e)}")
-        return 0xC000  # Error

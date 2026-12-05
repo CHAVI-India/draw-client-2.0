@@ -431,6 +431,12 @@ commit #1; F12 folded into the §4.10 push refactor):**
   handler should check `event.is_cancelled` and yield `(0xFE00, None)` (the bundled
   `qrscp` example does this). None of the C-FIND/C-GET/C-MOVE handlers do. Deferred to a
   separate ticket per decision §7.6 (long C-MOVEs already complete despite the gap).
+  **Landed 2026-12-05:** the C-MOVE handler now checks `event.is_cancelled` (a property
+  on the pynetdicom 3.0.4 event; it auto-matches the C-CANCEL's
+  MessageIDBeingRespondedTo against this C-MOVE's MessageID and consumes the cancel on
+  first read) before each sub-operation and yields `(0xFE00, None)`; the framework then
+  answers with the final `0xFE00` C-MOVE-RSP and honest counters. Regression-tested with
+  a live in-process C-CANCEL mid-transfer (`test_cmove_cancel_mid_transfer`).
 - **F6 — wrong comment, valid call.** The IP-rejection path calls
   `send_reject(0x01, 0x01, 0x07)` with a comment "reason=7: application-context-name-not-
   supported"; per the 3.0.4 docs `0x07` = *called AE title not recognised*
@@ -828,6 +834,12 @@ dedup guard):
 >   FIND/MOVE/GET) and Study Root (1.2.840.10008.5.1.4.1.2.2.{1,2,3} =
 >   FIND/MOVE/GET). Patient-Only and Study/Patient/Compound Root models:
 >   **not supported**.
+> - *Query/Retrieve SCU (outbound jobs, after F27):* the QR association requests the
+>   120-class standard storage set (with the configured accept transfer syntaxes) so the
+>   remote C-GET-SCP can be granted the C-STORE-SCU role for C-GET sub-operations, plus
+>   the node-model C-MOVE/C-GET context and all three C-FIND models (126 requested
+>   contexts, under the 128 DICOM limit). C-MOVE sub-operations arrive on a separate
+>   association the remote opens to us (no role inversion needed there).
 >
 > **Transfer syntaxes (accepted, per context):**
 > | Syntax | UID | Default |
@@ -926,7 +938,7 @@ layer is logged well; the ACSE (association) layer is not.**
   pynetdicom's loggers, so the UI's “DEBUG” choice adds nothing to the association trace
   (F24).
 
-*New findings (F22–F26 — see the consolidated To-Do list, Appendix A):*
+*New findings (F22–F28 — see the consolidated To-Do list, Appendix A):*
 - **F22 — no INFO-level association summary with per-context results (medium, ops).** Add
   a small `EVT_ACCEPTED` (and `EVT_REQUESTED` for our rejects) handler in the service that
   logs one structured INFO block per association: calling/called AE, peer IP:port, and
@@ -963,6 +975,29 @@ layer is logged well; the ACSE (association) layer is not.**
   against the conformance statement goes stale. Optionally set a stable self-defined UID
   under our own enterprise root on the AE (`ae.implementation_class_uid = …`,
   `ae.implementation_version_name = 'DRAWS'`) and document that pair in §4.14.
+- **F27 — outbound C-GET was structurally broken: storage contexts were *supported*,
+  not *requested* (high, functional).** `query_retrieve_service.py` registered the 120
+  storage classes via `AE.add_supported_context(...)` on the QR SCU's AE. Supported
+  contexts only matter when *we* are the acceptor; on an outbound association only the
+  **requested** set goes on the wire. The remote C-GET-SCP can only be granted the
+  C-STORE-SCU role on a storage context we requested (with the role-inversion ext_neg
+  the service already sends), so every outbound C-GET failed its first sub-operation
+  with “No presentation context for 'CT Image Storage' … for the SCU role” and the job
+  ended `0xA702`. Verified empirically against pynetdicom 3.0.4 (in-process peer +
+  standalone repro) on 2026-12-05. Fix (landed): request the storage set with the
+  configured accept TS, and cap the requested list at the 128-context DICOM limit by
+  keeping only the node's Q/R model Move/Get contexts (1 echo + 3 find + 2 move/get +
+  120 storage = 126). The node model is now passed to `DicomQueryRetrieveService(
+  remote_node=…)` at all three poller call sites. Regression-tested: `QRRequestedContextsTest`
+  (4 tests) + the live outbound C-GET job in `test_integration_live.py`.
+- **F28 — `_handle_association_released`/`_aborted` crashed on a non-trigger result
+  (medium, robustness).** `result['triggered_series']['series_uid']` assumes the
+  `finalize_series_for_ae_title` outcome carries `series_uid` — true only for a fresh
+  `triggered` result. A `skipped_duplicate` (F18's atomic claim already spent — e.g.
+  series fully read in an earlier run) or `error` result has no key → `KeyError` in the
+  released/aborted event handler on every such association close (observed in the live
+  suite on 2026-12-05). Fix (landed): log defensively via `info.get('series_uid')` and
+  report the trigger outcome status instead.
 
 ---
 
@@ -1047,6 +1082,21 @@ environment variable to unset), `docker compose up -d`. No data migration is inv
     actionable message (regression test for the `8cd4c16` fix).
   - Poller crash mid-job (kill process) → stale claim recovered, re-run is idempotent
     (duplicate SOP UIDs skipped).
+- **Live end-to-end suite (`dicom_server/tests/test_integration_live.py`, 2026-12-05):**
+  boots the *real* standalone service (`python -m dicom_server.dicom_service` as a
+  subprocess, via `integration_settings.py`) against a test PostgreSQL DB, then drives it
+  with external peer tools — DCMTK CLIs when `$DICOM_PEER_TOOLS_DIR` is set, otherwise
+  the pynetdicom venv CLIs (`echoscu`/`storescu`/`findscu`/`getscu`/`movescu`).
+  Coverage: inbound C-ECHO / C-STORE (file + DB registration) / C-FIND (study +
+  patient level, via `-w` response files) / C-GET (files delivered to `-od`) / C-MOVE
+  (destination fixture receives the instances); outbound via job rows + poller:
+  `DicomConnectionTest` C-ECHO, `DicomQuery` C-FIND, `DicomRetrieveJob` C-GET (instances
+  land in storage via the sub-operation C-STORE handler) and C-MOVE (remote moves the
+  study to the live listener). Skips cleanly when PostgreSQL or the Celery broker are
+  unavailable. UIDs carry a per-run digits-only suffix (letters would be sanitised to
+  `_` in file/directory names by both the peer CLIs and the storage layer), and
+  `tearDownClass` deletes the committed fixture rows (singleton configs, job rows,
+  run-prefixed DICOM objects) so `--keepdb` re-runs stay clean for the other suites.
 - **Manual E2E checklist (staging with real nodes):** C-ECHO, inbound C-STORE (VARIAN
   RTSTRUCT + CT from scanner), STUDY-level C-FIND, C-MOVE retrieve, series push, redeploy
   django-web mid-association.
@@ -1124,6 +1174,7 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 |---|---|---|---|
 | **F21** | Inbound C-MOVE cannot work: the SCP AE has zero *requested* contexts, so pynetdicom's C-MOVE sub-operation `ae.associate(dest)` raises `RuntimeError` → peer gets C515 with a misleading “invalid destination” message. Fix (done): register the 120-class standard storage set as requested contexts (170-class full set exceeds the 128 cap). Regression-tested with an in-process C-MOVE round-trip. | `dicom_server/dicom_scp_service.py` (AE build) | §4.11 (F21) |
 | **F19** | *Retracted before implementation.* The original claim (4.70.1) was wrong: pydicom's `JPEGLosslessSV1` **is** the standard 1.2.840.10008.1.2.4.70, so the code was already correct. Landed the clarity/robustness part: explicit import + also accept the legacy 4.57. | `dicom_server/dicom_scp_service.py` (import) | §4.11 (F19) |
+| **F27** | ✅ DONE (2026-12-05). Outbound C-GET structurally broken: the QR SCU's storage contexts were registered as *supported* (inert on an outbound association) instead of *requested*, so the remote C-GET-SCP never got the C-STORE-SCU role and every C-GET failed its first sub-operation with 0xA702. Fixed: request the 120-class storage set (configured accept TS) + keep only the node-model Move/Get contexts so the requested list stays ≤ 128 contexts (126); node model now passed to `DicomQueryRetrieveService(remote_node=…)` at the poller call sites. Tests: `QRRequestedContextsTest` (4) + live outbound C-GET job. | `dicom_server/query_retrieve_service.py`, `dicom_server/dicom_service.py` | §4.11 (F27), Appendix A |
 
 ### A.2 — P1: interop / conformance hardening
 
@@ -1133,6 +1184,7 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 | **F25** | Implicit VR Little Endian is the mandatory fallback (PS3.5 §10.1) but is a toggle like everything else; make it non-disable-able (`clean()` guard) and state it in the conformance statement. | `dicom_server/models.py` (+ form) | §4.15 (F25) |
 | **F15** | C-MOVE reverse-direction dependency (remote must have an active `incoming_ae_title` registration + a route to our 11112) is unvalidated and undocumented. Form-level warning when `supports_c_move` without a usable incoming registration; document the reverse-direction echo test. | `dicom_server/forms.py`, docs | §4.11 (F15) |
 | **F18** | Series completion heuristically tied to association close (standard: no meaning attached); split/interleaved series can trigger Task2→3→4 early, and there is **no dedup guard** (double trigger = double pipeline run). Document the single-association-per-series assumption; add a `RULE_MATCHED`/`fully_read` guard before triggering; optional `DICOM_SERIES_FINALIZE_GRACE_SECONDS`. | `dicom_server/handlers/c_store_handler.py` (`_trigger_task2_for_series`, `finalize_series_for_ae_title`) | §4.11 (F18) |
+| **F28** | ✅ DONE (2026-12-05). `_handle_association_released` / `_handle_association_aborted` crashed with `KeyError: 'series_uid'` whenever `finalize_series_for_ae_title` returned a non-fresh result (`skipped_duplicate` after an F18 claim, or `error`) — the log line assumed `triggered_series` always carried `series_uid`. Fixed: defensive `.get()` + report the trigger outcome status. | `dicom_server/dicom_scp_service.py` | §4.11 (F28) |
 
 ### A.3 — P2: observability / diagnostics
 
@@ -1155,8 +1207,8 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 
 | ID | Item (one line) | Where | Source |
 |---|---|---|---|
-| **F5** | C-CANCEL: honor `event.is_cancelled` in the C-MOVE sub-operation loop (stop sending, final `0xFE00`) — the already-deferred separate ticket; standard leaves post-cancel behavior undefined, pynetdicom's reference handler does check. | `dicom_server/handlers/c_move_handler.py` | §4.11 (F5, §7.6) |
-| — | Delete dead code `c_move_handler._send_file_to_destination` (pre-F1 rewrite leftover; still uses the `AllStoragePresentationContexts` >128-context anti-pattern). | `dicom_server/handlers/c_move_handler.py` | §4.11 (also-noted) |
+| **F5** | ✅ DONE (2026-12-05). C-CANCEL: the C-MOVE sub-operation loop checks the `event.is_cancelled` property (pynetdicom 3.0.4 auto-matches the cancel's MessageIDBeingRespondedTo; consumed on first read — never read it twice) and yields `(0xFE00, None)`; the framework answers the final `0xFE00` C-MOVE-RSP with honest counters. Regression: `test_cmove_cancel_mid_transfer` (live in-process C-CANCEL; note (0008,0054) is `NumberOfRemainingSuboperations`). | `dicom_server/handlers/c_move_handler.py` | §4.11 (F5, §7.6) |
+| — | ✅ DONE (2026-12-05, with F5): deleted dead code `c_move_handler._send_file_to_destination` (pre-F1 rewrite leftover; still used the `AllStoragePresentationContexts` >128-context anti-pattern) and the now-unused imports. | `dicom_server/handlers/c_move_handler.py` | §4.11 (also-noted) |
 | — | Decision item: enable `require_called_aet=True` for strict PS3.8 called-AE checking (currently deliberately lenient for connection reuse). | `dicom_server/dicom_scp_service.py` | §4.11 (key decisions) |
 
 ### Suggested landing order
@@ -1174,5 +1226,10 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 4. **Docs commit (DONE):** F17 + F26 (conformance statement published to
    `docker_install/README.md` + `CONFIG_SETTINGS_GUIDE.md`; stable implementation
    identity on the SCP AE). The optional outbound-TS narrowing stays open.
-5. F15 and F5 as their own small tickets; P4 cleanups ride along with any touch of
-   `c_move_handler.py`.
+5. **F5 + dead-code removal (DONE):** C-CANCEL in the C-MOVE sub-operation loop + the
+   `_send_file_to_destination` dead code, one commit, with `test_cmove_cancel_mid_transfer`.
+6. **F27 + F28 + live suite (DONE, 2026-12-05):** the outbound C-GET requested-context
+   fix (query_retrieve_service + poller call sites), the release/abort log-line fix,
+   and the `test_integration_live.py` end-to-end suite (real service subprocess +
+   external peer tools, job-row paths for outbound DIMSE). Full suite: 196 tests,
+   only the 3 pre-existing baseline failures remain.
