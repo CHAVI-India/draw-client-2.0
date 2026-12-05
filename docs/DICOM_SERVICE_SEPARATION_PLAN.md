@@ -1104,9 +1104,14 @@ environment variable to unset), `docker compose up -d`. No data migration is inv
 - **Manual E2E checklist (staging with real nodes):** C-ECHO, inbound C-STORE (VARIAN
   RTSTRUCT + CT from scanner), STUDY-level C-FIND, C-MOVE retrieve, series push, redeploy
   django-web mid-association.
-- Existing test suite must stay green (`test_port_validation` in
-  `dicom_server.tests.test_models` is a **pre-existing** failure on `main`, unrelated to
-  this work — tracked separately).
+- Existing test suite must stay green. (The three long-standing "baseline" failures
+  were actually stale tests, fixed 2026-12-05: `test_port_validation` assumed the
+  old 1024 port minimum — the model's range was deliberately widened to 1–65535 in
+  `8f795ad`, before the test file was added in `38bfd74`; `test_ae_list_loads` /
+  `test_ae_list_displays_titles` still asserted the old AE-titles page, which
+  `allowed_ae_titles` replaced with an intentional legacy redirect to
+  `remote_nodes_list`. The tests now pin the actual behavior — full suite: 206
+  tests, 0 failures.)
 
 ---
 
@@ -1235,8 +1240,9 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 6. **F27 + F28 + live suite (DONE, 2026-12-05):** the outbound C-GET requested-context
    fix (query_retrieve_service + poller call sites), the release/abort log-line fix,
    and the `test_integration_live.py` end-to-end suite (real service subprocess +
-   external peer tools, job-row paths for outbound DIMSE). Full suite: 196 tests,
-   only the 3 pre-existing baseline failures remain.
+   external peer tools, job-row paths for outbound DIMSE). Full suite: 196 tests
+   (the 3 "baseline" failures at the time were fixed 2026-12-05 — see §6; final
+   state: 206 tests, 0 failures).
 7. **F15 + F17 remainder (DONE, 2026-12-05):** C-MOVE reverse-direction warning
    (remote-node form) + documentation (`QUERY_RETRIEVE_SETUP.md` "C-MOVE reverse
    direction", standalone-service section in `docker_install/README.md`), and the

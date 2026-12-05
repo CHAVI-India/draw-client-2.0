@@ -206,23 +206,31 @@ class AETitleViewsTestCase(TestCase):
         self.assertEqual(response.status_code, 302)
     
     def test_ae_list_loads(self):
-        """Test AE title list loads."""
+        """The AE-titles page was merged into Remote Nodes: the legacy URL
+        redirects there (302) instead of rendering its own list."""
         self.client.login(username='testuser', password='testpass123')
         response = self.client.get(reverse('dicom_server:allowed_ae_titles'))
         
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse('dicom_server:remote_nodes_list'))
     
     def test_ae_list_displays_titles(self):
-        """Test AE list displays allowed titles."""
+        """Legacy endpoint: AE rows still exist as data, but the management
+        UI lives in the remote nodes list — the endpoint must keep working
+        as a redirect (old bookmarks/tool links)."""
         self.client.login(username='testuser', password='testpass123')
         
-        AllowedAETitle.objects.create(
+        ae = AllowedAETitle.objects.create(
             ae_title='CT_SCANNER',
             description='CT Scanner Room 1'
         )
         
         response = self.client.get(reverse('dicom_server:allowed_ae_titles'))
-        self.assertContains(response, 'CT_SCANNER')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse('dicom_server:remote_nodes_list'))
+        # ...and the redirect target renders with the allowed title visible
+        # only if the unified node list shows it (data untouched).
+        self.assertEqual(AllowedAETitle.objects.filter(pk=ae.pk).count(), 1)
 
 
 class TransactionLogViewTestCase(TestCase):

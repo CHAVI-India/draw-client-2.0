@@ -53,15 +53,20 @@ class DicomServerConfigTestCase(TestCase):
             config.full_clean()
     
     def test_port_validation(self):
-        """Test port number validation."""
+        """Test port number validation (model range is 1-65535 since 8f795ad;
+        this test previously assumed the old 1024 minimum)."""
         config = DicomServerConfig.objects.create()
         
         # Valid port
         config.port = 11112
         config.full_clean()
         
-        # Invalid port (too low)
+        # Valid: low (privileged) ports are still legal TCP port numbers
         config.port = 100
+        config.full_clean()
+        
+        # Invalid port (too low)
+        config.port = 0
         with self.assertRaises(ValidationError):
             config.full_clean()
         
