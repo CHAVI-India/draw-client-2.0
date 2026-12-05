@@ -83,7 +83,6 @@
             {% if query.error_message %}
                 <p class="text-sm mt-1 font-mono">{{ query.error_message }}</p>
             {% endif %}
-            <p class="text-sm mt-2">If the error is a C-FIND abort immediately after the request was sent, the remote node rejected this AE title — for an Orthanc remote, the calling AE must be listed in its <code>DicomModalities</code> configuration (or <code>DicomAlwaysAllowFind</code> must be enabled). See the troubleshooting section of <code>dicom_server/QUERY_RETRIEVE_SETUP.md</code> in the deployment.</p>
         </div>
     {% endif %}
     {% if results %}
