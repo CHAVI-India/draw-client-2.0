@@ -181,7 +181,7 @@ class EndToEndTemplateGenerationTests(TestCase):
         # volume (not an empty contour).
         from rt_utils import RTStructBuilder
         saved = os.path.join(self.temp_dir, "check_rtstruct.dcm")
-        ds.save_as(saved, write_like_original=False)
+        ds.save_as(saved,  enforce_file_format=True)
         builder = RTStructBuilder.create_from(
             dicom_series_path=self.temp_dir, rt_struct_path=saved,
         )

@@ -1220,6 +1220,13 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 | — | ✅ DONE (2026-12-05, with F5): deleted dead code `c_move_handler._send_file_to_destination` (pre-F1 rewrite leftover; still used the `AllStoragePresentationContexts` >128-context anti-pattern) and the now-unused imports. | `dicom_server/handlers/c_move_handler.py` | §4.11 (also-noted) |
 | — | ✅ Decision made (2026-12-05): strict PS3.8 called-AE checking is now the `DicomServerConfig.require_called_aet` flag (UI toggle, default **off** = keep the documented lenient behavior; on = ACSE-level rejection with reason 0x07, effective on service restart). Wired in `DicomSCPService.initialize()`; regressions in `test_scp_conformance.py` (`RequireCalledAetTest`: default off, flag→AE wiring, live wrong-called-AE rejection). | `dicom_server/models.py` (0026), `dicom_scp_service.py`, `forms.py`, `config.html` | §4.11 (key decisions), §4.14 |
 
+### A.6 — Production incidents (found in live logs, 2026-12-05)
+
+| ID | Item (one line) | Where | Source |
+|---|---|---|---|
+| **F29** | ✅ DONE (2026-12-05). C-FIND abort crash: when the peer aborts/times out an association, pynetdicom's `send_c_find` yields an **empty `Dataset`** as the status (documented contract). The response loop's else-branch read `status.Status` on it → `AttributeError: 'Dataset' object has no attribute 'Status'`, which masked the real cause (the remote-side abort) in the job's `error_message`. (The pending/success branches survived only because an empty pydicom Dataset is *falsy* — `Dataset` defines `__len__` — so `status and …` short-circuited.) Fix: `getattr(status, 'Status', None)` + a clear `RuntimeError("C-FIND aborted: the peer closed the association or sent an invalid response …")` including the partial-result count; the query row now fails with that message. Regression: `CFindAbortStatusTest` (3 tests). Audited C-ECHO/C-MOVE/C-GET/push for the same pattern: all other sites are guarded (falsy `status and` checks, `_is_fatal_final_status`'s `getattr`); C-FIND was the only unguarded `.Status` access. | `dicom_server/query_retrieve_service.py` | production log (19:29:31), pynetdicom `Association.send_c_find` docs |
+| — | Noted (no code change): `Unknown PDU type received '0x47'…` ERROR bursts = a **non-DICOM** peer (bytes decode to ASCII, e.g. an HTTP probe) writing into port 11112; pynetdicom logs one ERROR per 6-byte chunk, aborts the (non-)association cleanly (Evt19) — harmless, but identify the prober on the production host (`tcpdump -nn -A 'tcp port 11112'` + `ss -tanp`). Separate from our own compose healthcheck (TCP-only, no payload). | — | production log (18:08:24) |
+
 ### Suggested landing order
 
 1. **One commit (DONE):** F20 + F21 + F25 + F19-clarity (all in
@@ -1259,4 +1266,6 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
    strict called-AE checking became a config flag (default off).
 
 *Remaining open items:* none. Every P0–P4 item in this appendix is implemented,
-retracted (F19), or decided as a config flag (require_called_aet).
+retracted (F19), or decided as a config flag (require_called_aet). The one
+production-incident crash (F29, C-FIND abort) was fixed 2026-12-05 with
+regressions; the non-DICOM-probe noise is identified, not a code issue.

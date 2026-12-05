@@ -317,14 +317,28 @@ class DicomQueryRetrieveService:
                 responses = assoc.send_c_find(ds, sop_class)
                 
                 for status, identifier in responses:
-                    if status and status.Status in [0xFF00, 0xFF01]:  # Pending
+                    # pynetdicom yields an *empty* Dataset as the status when
+                    # the peer timed out, aborted the association, or sent an
+                    # invalid response (see Association.send_c_find docs).
+                    # An empty Dataset is falsy (Dataset defines __len__) and
+                    # has no Status element — surface that as a clear failure
+                    # instead of crashing on `status.Status` (the 2026-12-05
+                    # "'Dataset' object has no attribute 'Status'" crash).
+                    status_code = getattr(status, 'Status', None) if status is not None else None
+                    if status_code is None:
+                        raise RuntimeError(
+                            "C-FIND aborted: the peer closed the association "
+                            "or sent an invalid response (pynetdicom yielded "
+                            f"no status; {len(results)} result(s) received before the abort)"
+                        )
+                    if status_code in (0xFF00, 0xFF01):  # Pending
                         if identifier:
                             results.append(identifier)
                             self._save_query_result(query_obj, identifier, query_level)
-                    elif status and status.Status == 0x0000:  # Success
+                    elif status_code == 0x0000:  # Success
                         logger.info(f"Query completed successfully: {len(results)} results")
                     else:
-                        logger.warning(f"Query returned status: 0x{status.Status:04X}")
+                        logger.warning(f"Query returned status: 0x{status_code:04X}")
                 
                 assoc.release()
                 remote_node.update_last_connection()

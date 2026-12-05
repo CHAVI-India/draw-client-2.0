@@ -8,6 +8,7 @@ Run: python manage.py test dicom_server.tests.test_handler_conformance
 import os
 import tempfile
 import types
+import uuid
 from unittest import mock
 
 from django.test import TestCase
@@ -20,7 +21,7 @@ from dicom_server.dicom_scp_service import DicomSCPService
 from dicom_server.handlers import c_store_handler, c_get_handler, c_move_handler
 from dicom_server.handlers.c_move_handler import handle_c_move
 from dicom_server.handlers.c_get_handler import handle_c_get
-from dicom_server.models import DicomServerConfig
+from dicom_server.models import DicomServerConfig, DicomQuery, RemoteDicomNode
 from dicom_server.query_retrieve_service import _is_fatal_final_status
 from dicom_handler.models import SystemConfiguration, DICOMSeries, DICOMInstance, \
     DICOMStudy, Patient, ProcessingStatus
@@ -79,7 +80,7 @@ def _make_ct_file(tmpdir, sop_uid, study_uid='1.2.3.4.5', series_uid='1.2.3.4.5.
     ds.SeriesInstanceUID = series_uid
     ds.InstanceNumber = 1
     path = os.path.join(tmpdir, f"{sop_uid}.dcm")
-    ds.save_as(path, write_like_original=False)
+    ds.save_as(path,  enforce_file_format=True)
     return path
 
 
@@ -481,3 +482,100 @@ class DuplicateInstanceReplaceTestCase(TestCase):
         self._register('1.9.9.21', f1)
         r2 = self._register('1.9.9.21', f1)
         self.assertEqual(DICOMInstance.objects.count(), 1)
+
+
+class CFindAbortStatusTest(TestCase):
+    """pynetdicom yields an *empty* Dataset as the C-FIND status when the
+    peer times out, aborts the association, or sends an invalid response
+    (documented contract of Association.send_c_find). The 2026-12-05
+    production crash: the response loop's else-branch accessed
+    ``status.Status`` on that empty Dataset ->
+    AttributeError "'Dataset' object has no attribute 'Status'", which
+    masked the real cause (the remote-side abort) in the job's
+    error_message. An empty pydicom Dataset is falsy (it defines
+    __len__), so the ``status and`` guards in the pending/success
+    branches short-circuit WITHOUT touching .Status — only the else
+    branch crashed."""
+
+    def setUp(self):
+        DicomServerConfig.objects.filter(pk=1).delete()
+        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP')
+        self.node = RemoteDicomNode.objects.create(
+            name='Abort Node', host='10.9.8.7', port=104,
+            outgoing_ae_title='REMOTE', supports_c_find=True,
+            is_active=True,
+        )
+
+    def _service_with_responses(self, responses):
+        from dicom_server.query_retrieve_service import (
+            DicomQueryRetrieveService)
+
+        class FakeAssoc:
+            is_established = True
+
+            def send_c_find(self, ds, sop_class):
+                return iter(responses)
+
+            def release(self):
+                return True
+
+        svc = DicomQueryRetrieveService()
+        svc._ae = types.SimpleNamespace(
+            associate=lambda *a, **k: FakeAssoc())
+        return svc
+
+    def _new_query(self):
+        return DicomQuery.objects.create(
+            query_id=uuid.uuid4(),
+            remote_node=self.node,
+            query_level='PATIENT',
+            query_parameters={'PatientID': 'X'},
+            status='pending',
+        )
+
+    def test_abort_yields_empty_dataset_marks_query_failed(self):
+        """The abort contract: one pending response, then an empty status
+        Dataset. Must surface as a clear failure, not an AttributeError."""
+        pending = Dataset()
+        pending.Status = 0xFF00
+        svc = self._service_with_responses(
+            [(pending, None), (Dataset(), None)])  # then: association aborted
+        row = self._new_query()
+        with self.assertRaises(Exception) as ctx:
+            svc.query(self.node, 'PATIENT', {'PatientID': 'X'}, query_obj=row)
+        msg = str(ctx.exception)
+        self.assertIn('C-FIND aborted', msg,
+                      'failure must name the real cause (abort), not a '
+                      'Python AttributeError')
+        self.assertNotIn("has no attribute 'Status'", msg)
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'failed')
+        self.assertIn('C-FIND aborted', row.error_message or '')
+
+    def test_partial_results_before_abort_are_counted(self):
+        pending = Dataset()
+        pending.Status = 0xFF00
+        identifier = Dataset()
+        identifier.PatientID = 'X'
+        svc = self._service_with_responses(
+            [(pending, identifier), (Dataset(), None)])
+        row = self._new_query()
+        with self.assertRaises(Exception) as ctx:
+            svc.query(self.node, 'PATIENT', {'PatientID': 'X'}, query_obj=row)
+        self.assertIn('1 result(s) received before the abort',
+                      str(ctx.exception))
+
+    def test_normal_pending_then_success_still_works(self):
+        pending = Dataset()
+        pending.Status = 0xFF00
+        identifier = Dataset()
+        identifier.PatientID = 'X'
+        final = Dataset()
+        final.Status = 0x0000
+        svc = self._service_with_responses(
+            [(pending, identifier), (final, None)])
+        row = self._new_query()
+        out = svc.query(self.node, 'PATIENT', {'PatientID': 'X'},
+                        query_obj=row)
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'completed')

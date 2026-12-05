@@ -650,7 +650,7 @@ def _add_additional_structures_to_rtstruct(ds: pydicom.Dataset, series_data: Dic
 
         temp_dir = tempfile.mkdtemp(prefix="draw_rtstruct_")
         temp_rtstruct_path = os.path.join(temp_dir, 'temp_rtstruct.dcm')
-        ds.save_as(temp_rtstruct_path, write_like_original=False)
+        ds.save_as(temp_rtstruct_path,  enforce_file_format=True)
 
         try:
             from rule_based_segmentation.utils.inline_runner import InlineSegmentationRunner

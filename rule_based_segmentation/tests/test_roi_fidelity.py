@@ -51,7 +51,7 @@ class RoiColorTypeFidelityTests(TestCase):
         for obs in ds.RTROIObservationsSequence:
             if obs.ReferencedROINumber == _roi_by_number(ds, 1).ROINumber:
                 obs.RTROIInterpretedType = "PTV"
-        ds.save_as(self.rtstruct_path, write_like_original=False)
+        ds.save_as(self.rtstruct_path,  enforce_file_format=True)
 
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
