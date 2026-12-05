@@ -906,7 +906,14 @@ def _process_cstore_file_to_database(file_path, ds, ae_title=None):
         # Track series reception state (triggers Task2 when series changes)
         if tracking_result and tracking_result.get('triggered_series'):
             triggered = tracking_result['triggered_series']
-            logger.info(f"[C-STORE] Previous series '{triggered['series_uid'][:8]}...' was completed and Task2 triggered")
+            # F28 class: 'series_uid' exists only in the success result;
+            # the F18 dedup guard's skipped_duplicate / error shapes do not
+            # carry it (this exact KeyError fired on the 2026-12-05 Orthanc
+            # C-MOVE — every duplicate-finalized series logged an ERROR).
+            if triggered.get('status') == 'triggered' and triggered.get('series_uid'):
+                logger.info(f"[C-STORE] Previous series '{triggered['series_uid'][:8]}...' was completed and Task2 triggered")
+            else:
+                logger.info(f"[C-STORE] Previous series completion recorded as '{triggered.get('status')}' — no new chain started")
         
         return {
             "status": "success",

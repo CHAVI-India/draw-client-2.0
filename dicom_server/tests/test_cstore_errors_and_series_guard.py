@@ -11,22 +11,28 @@ C-STORE diagnostics (F16) and series-trigger dedup (F18) tests.
 
 from unittest import mock
 
+import tempfile
+
 from django.test import SimpleTestCase, TestCase
 
 from pynetdicom import AE
 from pynetdicom.sop_class import CTImageStorage
-from pydicom import Dataset, FileMetaDataset
+from pydicom import Dataset, FileMetaDataset, dcmread
 from pydicom.uid import ImplicitVRLittleEndian
 
+from dicom_server.handlers import c_store_handler
 from dicom_server.handlers.c_store_handler import (
     _status_with_error,
     _trigger_task2_for_series,
 )
+from dicom_server.models import DicomServerConfig
+from dicom_server.tests.test_handler_conformance import _make_ct_file
 from dicom_handler.models import (
     DICOMSeries,
     DICOMStudy,
     Patient,
     ProcessingStatus,
+    SystemConfiguration,
 )
 
 
@@ -167,3 +173,47 @@ class SeriesTriggerDedupTest(TestCase):
         result = _trigger_task2_for_series('AE1', '9.9.9.9')
         self.assertEqual(result['status'], 'error')
         self.assertEqual(result['reason'], 'series_not_found')
+
+
+class TriggerResultShapeLoggingTest(TestCase):
+    """F28 class (second site, found in the 2026-12-05 Orthanc C-MOVE log):
+    _process_cstore_file_to_database logged triggered['series_uid'] on the
+    series-change path, but _trigger_task2_for_series only carries
+    'series_uid' in the *triggered* result — the F18 dedup guard's
+    skipped_duplicate (and the error shapes) have no such key, so every
+    duplicate-finalized series logged 'ERROR ... KeyError: series_uid'
+    (harmless — swallowed by the try/except — but pure log noise per file)."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
+        DicomServerConfig.objects.create(
+            ae_title='TEST_SCP', host='127.0.0.1', port=11113)
+
+    def _register(self, sop_uid, series_uid, ae='TEST_AE'):
+        path = _make_ct_file(self.temp_dir, sop_uid, series_uid=series_uid)
+        ds = dcmread(path)
+        return c_store_handler._process_cstore_file_to_database(
+            path, ds, ae_title=ae)
+
+    def test_duplicate_trigger_result_no_keyerror(self):
+        """Series change where the previous series was already triggered:
+        the skip result must be logged without crashing the registration."""
+        self.assertEqual(self._register('1.9.9.40', '1.2.3.9.1')['status'], 'success')
+
+        with mock.patch.object(
+            c_store_handler, '_trigger_task2_for_series',
+            return_value={'status': 'skipped_duplicate', 'reason': 'already_triggered'}
+        ) as m:
+            r = self._register('1.9.9.41', '1.2.3.9.2')
+        self.assertEqual(r['status'], 'success',
+                         'a duplicate trigger must not turn into a C-STORE error')
+        self.assertEqual(m.call_count, 1, 'series change must still call the trigger')
+
+    def test_error_trigger_result_no_keyerror(self):
+        with mock.patch.object(
+            c_store_handler, '_trigger_task2_for_series',
+            return_value={'status': 'error', 'message': 'boom'}
+        ):
+            r = self._register('1.9.9.42', '1.2.3.9.3')
+        self.assertEqual(r['status'], 'success')
