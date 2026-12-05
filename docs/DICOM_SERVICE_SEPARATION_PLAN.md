@@ -372,7 +372,11 @@ names, and the documented handler contracts (`doc_handle_echo/find/c_get/move/st
 Also cross-checked against the official example docs: *Storage Service Examples*
 (`examples/storage.html`), *Query/Retrieve (Move)* (`examples/qr_move.html`),
 *Query/Retrieve (Get)* (`examples/qr_get.html`), and the `storescp`/`storescu` application
-pages (`apps/storescp.html`, `apps/storescu.html`).
+pages (`apps/storescp.html`, `apps/storescu.html`). A second operational cross-check against
+the pii.services *Back to Basics* guides — *C-MOVE: the third AE title*
+(<https://pii.services/basics/c-move-the-third-ae-title/>) and *C-STORE basics*
+(<https://pii.services/basics/c-store-basics/>) — is recorded at the end of this section
+(confirms the C-MOVE/C-STORE behavior and adds findings F15–F18).
 
 **C-STORE fast path vs. the documented storage example** — `handle_c_store` implements
 the documented raw-bytes optimization: `event.encoded_dataset()` (preamble + `DICM` + file
@@ -553,6 +557,110 @@ communication-failure handling for a Storage SCP.
   reconciliation counts. Fix (commit #1): adopt the *replace* policy — upsert the
   Patient/Study/Series/Instance rows on re-send (update mutable elements, refresh file path),
   which is also the documented default-friendly option.
+
+**Operational guide cross-check (pii.services *Back to Basics*: “C-MOVE — the third
+AE title” and “C-STORE basics”, 2026-12-05).** Both guides were checked against the
+installed pynetdicom 3.0.4 source (`service_class.py::_move_scp`, `StorageServiceClass.SCP`)
+and our handlers, for the behaviors the guides call out.
+
+*Confirmed conformant (no action):*
+- **C-MOVE two-association model**: the guide's core point — the *archive* opens the second
+  association to the move destination; the requester never sees an image — is exactly what
+  pynetdicom does: `store_assoc = self.ae.associate(dest[0], dest[1], **kwargs)` with calling
+  AE = our `config.ae_title` (DRAW_SCP) and called AE = the move destination (our
+  `c_move_handler` first yield supplies host/port/`ae_title`). Unknown destination or a
+  failed destination association → `0xA801` (the F1–F3 fixes landed exactly here).
+- **Move Originator (0000,1030/0000,1031)**: pynetdicom sets them on every C-MOVE
+  sub-operation C-STORE automatically (`send_c_store(..., originator_aet=self.ae.ae_title,
+  originator_id=req.MessageID)`) — the guide calls them optional; we include them for free,
+  so a receiving system's log can attribute each moved image to the originating move.
+- **Failed SOP Instance UID List (0008,0058)** in the final response on Warning/Failure/
+  Cancel: pynetdicom tracks failed sub-op SOP UIDs and attaches the list automatically.
+- **Final-status semantics**: pynetdicom derives `0x0000`/`0xB000` from the actual C-STORE
+  results and sends per-sub-op Pending responses with the four counters (Pending is optional
+  per PS3.4 C.4.2.3.1; we emit one per image, matching the guide's example output).
+- **SCU side** (`retrieve_move`): move destination defaults to our own AE title (“most of the
+  time the move destination is the requester itself”); the images arrive on a *separate*
+  inbound C-STORE association, and job completion is decided by what was actually stored
+  (DB reconciliation), not by the protocol's success status — the guide's “read the counts,
+  not just the status” (“Success, but nothing arrived and the completed count is 0”).
+- **C-STORE “one image, one C-STORE”** with per-instance statuses; our post-F13 code returns
+  from the B.2-1 family (`0x0000`/`0xA7xx`/`0xA9xx`/`0xCxxx`). **`0122` (SOP class not
+  supported) is unreachable by design**: we accept *all* storage contexts, so a peer can
+  always negotiate a context for any SOP class it has. The guide's “the PACS won't take it”
+  scenario therefore surfaces at *transfer-syntax* negotiation instead: if the peer holds
+  only a compressed syntax we don't have enabled (JPEG baseline/lossless, JPEG 2000, RLE are
+  config toggles, e.g. `support_jpeg_baseline`), that context is rejected and the send fails —
+  configuration, as the guide says, and the first place to look.
+- **No “duplicate” status**: C-STORE has no duplicate code; the receiver's behavior is a
+  design choice. Our F14 *replace/upsert* policy is exactly that documented choice.
+- **Storage Commitment**: still out of scope (guide restates what it answers — “can the
+  modality delete its copy?” — and what it doesn't: study completeness; our series-completion
+  tracking does the job-specific part, and NEMA §F.4.2.3.4.1.5 conformance is a non-goal).
+
+*New findings (F15–F18 — flag for follow-up tickets, none in the 7-commit series):*
+- **F15 — C-MOVE reverse-direction dependency is unvalidated and undocumented (low, ops).
+  “Configure the archive on the destination”: for *our* C-MOVE jobs the destination is us,
+  so the remote must (a) reach our published 11112, (b) address called AE = our
+  `move_destination_ae`/`config.ae_title`, and (c) present a *calling* AE that is registered
+  as an active `RemoteDicomNode.incoming_ae_title` with `allow_incoming=True` — otherwise the
+  return C-STORE association is rejected by our AE validation and the job ends “C-MOVE
+  finished but no instances were stored”. Nothing pre-flights (b)/(c): a node can have Q/R
+  enabled with `outgoing_ae_title` set but no usable `incoming_ae_title`, and the failure
+  only appears at transfer time (the error message does point at the check). Suggested
+  follow-up: form-level warning (or `clean()` validation) on `RemoteDicomNode` when
+  `supports_c_move` is set and the node has no active incoming-AE registration; document the
+  reverse-direction echo test (the guide's “test the reverse direction” — from the remote
+  toward us, not just the Q/R direction our `DicomConnectionTest` covers).
+- **F16 — C-STORE failure responses carry no Error Comment / Offending Element (low).**
+  The guide: the response “can name the problem in Offending Element (0000,0901) and Error
+  Comment (0000,0902)”. pynetdicom supports it natively — a C-STORE handler may return a
+  `Dataset` with `Status` + `ErrorID`/`OffendingElement`/`ErrorComment` instead of a bare
+  int (`StorageServiceClass.SCP` → `validate_status` copies the elements into the response).
+  Our `handle_c_store` returns bare ints, so a peer's log shows only e.g. `0xA900` with no
+  explanation. Suggested follow-up: on the `0xA900`/`0xC000`/`0xA701` paths return a Dataset
+  with an `ErrorComment` naming the concrete failure (validation error, parse error, write
+  error). Sender-side diagnostics only; no behavior change.
+- **F17 — storage level and warning semantics are undocumented (low, docs).** We never
+  return `0xB000`/`0xB006`/`0xB007`: the raw-bytes fast path stores exactly what arrived
+  (all standard and private attributes — effectively **storage level 2**, which may drop
+  nothing), and de-identification writes a separate copy, leaving the stored original
+  untouched, so nothing is coerced at store time. That is conformant, but the guide points
+  out the conformance statement is where a receiver claims its storage level and warning
+  meanings — we have no such statement (for either the deployed `storescp`-equivalent or the
+  integration docs). Suggested follow-up: state “storage level 2; no coercion; duplicates
+  replace (F14)” in `docker_install/README.md` / the conformance section of
+  `CONFIG_SETTINGS_GUIDE.md` (Phase 3 doc update).
+- **F18 — series completion is heuristically tied to association close (medium, behavior).**
+  The guide quotes the standard: *no meaning is attached to closing an association*, and a
+  receiver “may not attach significance to which association, or what order, the images
+  arrived in”. We do attach one: `finalize_series_for_ae_title()` runs on association
+  release/abort (the F9 fix), finalizing the calling AE's *current* series and triggering
+  the Task2 pipeline. If a modality (i) splits one series across two associations, or
+  (ii) interleaves two series on one association, we can trigger the pipeline early or at
+  the wrong series boundary. This is a deliberate heuristic — C-STORE has no “series
+  complete” signal (Storage Commitment is out of scope) — but it should be documented as an
+  assumption (“each series arrives within a single association per modality”), and/or
+  hardened with a grace period (delay finalization N seconds after the last instance of the
+  series, keyed on the series rather than the association). `_series_reception_state` is
+  also process-local: a mid-series restart simply delays the trigger to the next
+  association's close (no data loss). But note there is **no dedup guard**: an early
+  finalization marks the series `fully_read` + `RULE_MATCHED` *after* firing the chain, and
+  `_trigger_task2_for_series` does not check either before firing — so a series split across
+  two associations would run the Task2→Task3→Task4 pipeline twice (the second run on the now
+  complete set). Suggested follow-up: doc note stating the single-association-per-series
+  assumption + a status guard (skip the trigger if already `RULE_MATCHED`/`fully_read`)
+  and/or an optional `DICOM_SERIES_FINALIZE_GRACE_SECONDS` grace period keyed on the series
+  rather than the association.
+
+*Also noted (no finding):* pynetdicom's bundled qrscp reference handler checks
+`event.is_cancelled` between C-MOVE sub-operations and yields `0xFE00` — we don't (this is
+the already-deferred **F5** / §7.6 C-CANCEL ticket; the guide confirms the standard “leaves
+it undefined whether the archive carries on with the remaining C-STOREs” after association 1
+drops, so continuing to send is within the standard's ambiguity, but the reference behavior
+is to stop). And `c_move_handler._send_file_to_destination` is dead code left over from the
+pre-F1 handler rewrite (it still uses `AllStoragePresentationContexts` — the >128-context
+anti-pattern F12 exists to avoid); delete it in the next touch of that file.
 
 ### 4.12 Non-Docker (bare) deployment — the service must run without Docker
 
