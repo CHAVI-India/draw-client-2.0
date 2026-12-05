@@ -153,6 +153,13 @@ class DicomPageSmokeTest(TestCase):
         # the failed badge must not be the green one
         self.assertIn('bg-red-100 text-red-800', content)
         self.assertNotIn('Found 0 results from', content)
+        # regression (2026-12-05): the old `{{ query.query_id|json_script }}`
+        # emitted a nested <script type="application/json"> element inside the
+        # page's <script> block; its </script> terminated the outer script
+        # early and the rest of the JS rendered as visible page text.
+        self.assertNotIn('<script type="application/json"', content)
+        self.assertIn('const queryId = "', content)
+        self.assertEqual(content.count('<script'), content.count('</script>'))
 
     def test_retrieve_jobs(self):
         self.assert_no_server_error(

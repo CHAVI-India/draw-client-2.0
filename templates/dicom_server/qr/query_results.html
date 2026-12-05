@@ -202,7 +202,11 @@
 
 <script>
 // ---- Query status polling (row executed by the DICOM service poller) ----
-const queryId = {{ query.query_id|json_script }};
+// NOTE: query_id is a UUID (safe character set) — plain inline string.
+// (The json_script filter must NOT be used here: it emits a whole nested
+//  application/json script element, and its closing tag ends this script
+//  block early, dumping the rest of the JS onto the page as text.)
+const queryId = "{{ query.query_id }}";
 const queryStatusUrl = `/dicom-server/qr/query/${queryId}/status/`;
 const queryTerminal = ['completed', 'failed'];
 
