@@ -691,7 +691,7 @@ our code, verified against `dicom_scp_service._configure_sop_classes` /
 | `support_explicit_vr_little_endian` | on | 1.2.840.10008.1.2.1 |
 | `support_explicit_vr_big_endian` | off | 1.2.840.10008.1.2.2 (retired 2006; harmless) |
 | `support_jpeg_baseline` | **on** | 1.2.840.10008.1.2.4.50 — **lossy** |
-| `support_jpeg_lossless` | **on** | 1.2.840.10008.1.2.4.**70.1** — **F19 BUG** |
+| `support_jpeg_lossless` | **on** | 1.2.840.10008.1.2.4.70 (standard; legacy 4.57 also accepted since P0) |
 | `support_jpeg2000_lossless` | off | 1.2.840.10008.1.2.4.90 (Lossless Only — the guide notes 4.90 must be listed separately from lossy-capable 4.91) |
 | `support_rle_lossless` | off | 1.2.840.10008.1.2.5 |
 
@@ -709,17 +709,17 @@ default; JPEG 2000 only the lossless-only variant; no JPEG Extended, no 4.91 los
 in the required-attributes set — and we never coerce or re-encode at store time (raw-bytes
 fast path, F17). A lossy-compressed series therefore arrives and stays exactly as sent.
 
-*New findings (F19–F21 — F19 and F21 are functional bugs, F20 an interop hazard; see the
+*New findings (F19–F21 — F21 is a functional bug, F20 an interop hazard; see the
 consolidated To-Do list, Appendix A):*
-- **F19 — JPEG Lossless is registered as the wrong UID (bug, high interop).**
-  `dicom_scp_service.py` imports `JPEGLosslessSV1 as JPEGLossless` — that is
-  **1.2.840.10008.1.2.4.70.1** (JPEG Lossless, Non-hierarchical, 1st-Order **SV1**, from
-  SUPPLEMENT 14), while the model help text, the config form, and every modality's
-  “lossless JPEG” promise the standard **1.2.840.10008.1.2.4.70**. A peer proposing the
-  canonical JPEG Lossless context gets “Transfer Syntaxes Not Supported” and must
-  decompress before sending — or fails if it can't (the guide's exact failure pattern).
-  Fix: import pynetdicom's `JPEGLossless` (4.70); optionally add 4.70.1 as a second
-  syntax. One-line change.
+- **F19 — JPEG Lossless UID — RETRACTED before implementation (2026-12-05).** The original
+  finding claimed `JPEGLosslessSV1 as JPEGLossless` registered 1.2.840.10008.1.2.4.70.1.
+  Verified against the installed pydicom 3.0.2 (`pydicom/uid.py`): **`JPEGLosslessSV1` *is*
+  1.2.840.10008.1.2.4.70** — the standard “JPEG Lossless, Non-hierarchical, First-Order
+  Prediction” — and no 4.70.1 UID exists. The code was already registering the correct
+  UID. What remained was a clarity/robustness trap (pydicom's `JPEGLossless` is the
+  legacy 4.57; a future “simplify the import” would silently switch to it) plus missing
+  legacy 4.57. Landed in the P0 commit: the import is now explicit and both 4.70 (standard)
+  and 4.57 (legacy) are accepted when the flag is on.
 - **F20 — C-GET storage-context role lock rejects plain C-STORE senders that propose
   roles (interoperability, medium).** When `enable_c_get` is on, every storage context is
   locked to `scu_role=False, scp_role=True`. pynetdicom's `SCP_SCU_ROLES` LUT then:
@@ -738,12 +738,14 @@ consolidated To-Do list, Appendix A):*
   is required` when the AE has no requested contexts — and our SCP AE configures **zero**
   requested contexts (verified empirically against the installed 3.0.4). The exception is
   caught by pynetdicom's `attempt` wrapper, which sends a C-MOVE final with **status
-  0xC513** and a *misleading* error message (“handler … yielded an invalid destination
+  0xC515** and a *misleading* error message (“handler … yielded an invalid destination
   address”), so the peer sees a failure that looks like our handler's fault. Fix: give
-  the SCP AE requested storage contexts (the storage classes we actually hold, or the six
-  configured ones; ≤128 — `AE.add_requested_context` enforces the cap) at AE build time.
-  This also makes F3's `A801` “unknown move destination” path reachable for the first
-  time. Test with `dcmmove`/`movescu` against a local `storescp`.
+  the SCP AE requested storage contexts at AE build time. `AllStoragePresentationContexts`
+  has 170 items — over pynetdicom's 128-item requested-context limit — so the standard
+  120-class `StoragePresentationContexts` is requested (each with the configured transfer
+  syntaxes). Regression-tested with an in-process C-MOVE round-trip (client → archive →
+  destination `storescp`), which also makes F3's `A801` “unknown move destination” path
+  reachable for the first time.
 
 ### 4.12 Non-Docker (bare) deployment — the service must run without Docker
 
@@ -804,9 +806,9 @@ Docker**:
 
 Per the SOP-class/transfer-syntax guide, a storage-SCP conformance statement must answer
 *which SOP classes, in which role, with which transfer syntaxes*. Draft (Phase 3 publishes
-this in `docker_install/README.md` / `CONFIG_SETTINGS_GUIDE.md`; it describes the code
-*after* the F19/F20/F21/F25/F26 fixes — until then the JPEG Lossless row is effectively
-unsupported and inbound C-MOVE is unsupported):
+this in `docker_install/README.md` / `CONFIG_SETTINGS_GUIDE.md`; it describes the
+current code after the P0 conformance fixes (F20/F21/F25 plus the lossless-JPEG
+import-clarity fix; F26's stable-UID item is still open):
 
 > **Application Entity:** `DRAW_SCP` (configurable via *DICOM server config*), port 11112
 > (configurable), TCP, no TLS. Implementation Class UID
@@ -830,15 +832,15 @@ unsupported and inbound C-MOVE is unsupported):
 > | Implicit VR Little Endian | 1.2.840.10008.1.2 | on (mandatory fallback; F25 keeps it on) |
 > | Explicit VR Little Endian | 1.2.840.10008.1.2.1 | on |
 > | JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 | on |
-> | JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 | on (after F19 fix) |
+> | JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 | on |
+> | JPEG Lossless legacy (Process 14) | 1.2.840.10008.1.2.4.57 | on |
 > | JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 | off |
 > | RLE Lossless | 1.2.840.10008.1.2.5 | off |
 > | Explicit VR Big Endian (retired) | 1.2.840.10008.1.2.2 | off |
 >
 > **Not supported:** JPEG Extended (Process 2/4, 1.2.840.10008.1.2.4.51), JPEG 2000
 > lossy-capable (1.2.840.10008.1.2.4.91), Deflated Explicit VR Little Endian
-> (1.2.840.10008.1.2.1.99), JPEG Lossless SV1 (1.2.840.10008.1.2.4.70.1 — F19's wrong
-> UID, deliberately not claimed). A peer whose only viable encoding is an unsupported one
+> (1.2.840.10008.1.2.1.99). A peer whose only viable encoding is an unsupported one
 > (e.g. JPEG Extended-only, lossy JPEG 2000-only) cannot send to us; the standard
 > fallback (decompress to Implicit VR LE, which every sender must be able to offer) is
 > the remedy.
@@ -887,9 +889,12 @@ layer is logged well; the ACSE (association) layer is not.**
   rows land regardless of which process served the association). Our own handler logs add
   per-C-STORE instance outcomes (success/validation/write failure) at INFO, including the
   “calling AE not authorized” rejection with the peer's IP.
-- **Association accept/reject — partial.** pynetdicom logs “Accepting Association” /
+- **Association accept/reject — partial.** `DicomTransaction` already carries an
+  `ASSOCIATION` row per accepted/rejected/aborted association (status + calling AE +
+  remote IP, with an `error_message` on our reject path); but pynetdicom's own
+  accept/reject/abort lines reach the log only as “Accepting Association” /
   “Rejecting Association” / “Aborting Association” / “Association Released” at INFO (they
-  reach `docker logs dicom-scp` / the bare-metal journal via the service's stdout). But
+  reach `docker logs dicom-scp` / the bare-metal journal via the service's stdout), and
   the reject **result/source/reason** is *not* in pynetdicom's line — our
   `EVT_REQUESTED` handler's rejection log (calling AE + peer IP + reason) is the only
   reason text, and it only covers *our* reject path (AE validation), not pynetdicom's
@@ -926,13 +931,15 @@ layer is logged well; the ACSE (association) layer is not.**
   result, so this is pure logging. This makes the guide's steps 1–3 possible at our default
   log level and makes future “why didn't that modality's JPEG work” debugging a grep
   instead of a DEBUG-log replay.
-- **F23 — no DB row for association-level events (low).** `DicomTransaction` covers DIMSE
-  only; AC/RJ, aborts and silent closes are transient (stdout). Option A: extend the
-  F22 summary to also insert a lightweight row (type `association`, status
-  `accepted/rejected/aborted/closed-silent`, remote IP, calling AE, and the context-result
-  list as JSON). Option B (cheaper): document that the audit trail is DB-for-DIMSE +
-  journal-for-ACSE and keep F22 as log-only. Suggested: A for the rejection path
-  (rejections are the audit-critical event), log-only otherwise.
+- **F23 — association-level audit enrichment (low).** *Correction:* `DicomTransaction` does
+  cover association events — the accepted/rejected/aborted handlers already write
+  `ASSOCIATION` rows (SUCCESS / REJECTED / ABORTED, with an `error_message` on our
+  reject path). What is missing: (a) the ACSE **result/source/reason** triple for
+  pynetdicom's own rejections (max-associations, protocol version) — today only our
+  AE-validation rejection carries a reason; (b) per-context results on the row (that
+  is F22's log summary; optionally also persisted). Remaining work: capture the ACSE
+  reject reason into the `error_message` of the rejection row, and log (F22) the
+  per-context results. Silent closes stay log-only (no DB row).
 - **F24 — `logging_level` doesn't reach pynetdicom (low).** Wire the same DB field to the
   `pynetdicom` logger hierarchy (`dicom_service.py` / service startup) so the UI's level
   choice actually controls DIMSE/association verbosity (DEBUG would add pynetdicom's
@@ -1110,8 +1117,8 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 
 | ID | Item (one line) | Where | Source |
 |---|---|---|---|
-| **F21** | Inbound C-MOVE cannot work: the SCP AE has zero *requested* contexts, so pynetdicom's C-MOVE sub-operation `ae.associate(dest)` raises `RuntimeError` → peer gets C513 with a misleading “invalid destination” message. Fix: register requested storage contexts on the SCP AE (the configured storage classes; ≤128). Regression test: `movescu`/`dcmmove` against a local `storescp` while we are the archive. | `dicom_server/dicom_scp_service.py` (AE build) | §4.11 (F21) |
-| **F19** | JPEG Lossless is registered as **1.2.840.10008.1.2.4.70.1** (`JPEGLosslessSV1`) instead of the standard **4.70** — peers offering canonical lossless JPEG get “transfer syntaxes not supported”. Fix: import pynetdicom's `JPEGLossless` (4.70); optionally also offer 4.70.1. | `dicom_server/dicom_scp_service.py` (line ~35 import) | §4.11 (F19) |
+| **F21** | Inbound C-MOVE cannot work: the SCP AE has zero *requested* contexts, so pynetdicom's C-MOVE sub-operation `ae.associate(dest)` raises `RuntimeError` → peer gets C515 with a misleading “invalid destination” message. Fix (done): register the 120-class standard storage set as requested contexts (170-class full set exceeds the 128 cap). Regression-tested with an in-process C-MOVE round-trip. | `dicom_server/dicom_scp_service.py` (AE build) | §4.11 (F21) |
+| **F19** | *Retracted before implementation.* The original claim (4.70.1) was wrong: pydicom's `JPEGLosslessSV1` **is** the standard 1.2.840.10008.1.2.4.70, so the code was already correct. Landed the clarity/robustness part: explicit import + also accept the legacy 4.57. | `dicom_server/dicom_scp_service.py` (import) | §4.11 (F19) |
 
 ### A.2 — P1: interop / conformance hardening
 
@@ -1127,7 +1134,7 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 | ID | Item (one line) | Where | Source |
 |---|---|---|---|
 | **F22** | No INFO-level association summary: per-context negotiation results (accepted / abstract-syntax-not-supported / transfer-syntaxes-not-supported) + chosen transfer syntax are invisible in every log we keep. Add `EVT_ACCEPTED`/`EVT_REQUESTED` handler logging AE pair, peer IP, per-context result + chosen TS (`association.accepted_contexts`/`rejected_contexts`). Makes the pii.services reading procedure (guide steps 1–3) possible at default level. | `dicom_server/dicom_service.py` / `dicom_scp_service.py` | §4.15 (F22) |
-| **F23** | No DB row for association-level events (AC/RJ, abort, silent close are stdout-only). Suggested: rejection-path row (type `association`, status, remote IP, calling AE, context-result JSON); log-only for the rest. Extend `DicomTransaction` or add `DicomAssociation`. | `dicom_server/models.py` + handlers | §4.15 (F23) |
+| **F23** | *Scope corrected:* `ASSOCIATION` rows already exist (accepted/rejected/aborted). Remaining: capture the ACSE result/source/reason into the rejection row's `error_message` for pynetdicom's own rejects (max-associations, protocol version); per-context results stay log-only (F22). | `dicom_server/dicom_scp_service.py` | §4.15 (F23) |
 | **F24** | `DicomServerConfig.logging_level` only controls our own `dicom_server.*` logger — wire it to the `pynetdicom` logger hierarchy so the UI's DEBUG actually adds pynetdicom's per-operation + connection-close lines. | `dicom_server/dicom_service.py` / service startup | §4.15 (F24) |
 | **F16** | C-STORE failure responses carry no Error Comment / Offending Element: return a status `Dataset` (`Status` + `0000,0902`/`0000,0901`) on the 0xA701 / 0xA900 / 0xC000 paths naming the concrete failure (pynetdicom supports it natively). | `dicom_server/handlers/c_store_handler.py` | §4.11 (F16) |
 
@@ -1149,11 +1156,12 @@ priority tier; within a tier, by risk. “Source” points at the finding's home
 
 ### Suggested landing order
 
-1. **One commit:** F19 + F20 + F21 + F25 (all in `dicom_scp_service.py`/`models.py`;
-   together they make the conformance statement in §4.14 true, and F21 is the only
-   item that blocks a whole DIMSE role). Add regression tests: lossless-JPEG C-STORE
-   accepted on 4.70, C-STORE-with-role-selection accepted while C-GET is on, C-MOVE
-   round-trip to a local `storescp`.
+1. **One commit (DONE):** F20 + F21 + F25 + F19-clarity (all in
+   `dicom_scp_service.py`/`models.py`; together they make the conformance statement in
+   §4.14 true, and F21 was the only item that blocked a whole DIMSE role). Landed with
+   regression tests in `tests/test_scp_conformance.py`: lossless-JPEG C-STORE accepted on
+   4.70, C-STORE-with-role-selection accepted while C-GET is on, and a C-MOVE
+   round-trip to an in-process `storescp`.
 2. **One commit:** F22 + F23 + F24 (association observability, small handlers + config
    wiring).
 3. **One commit:** F16 + F18 (C-STORE error comments; series-trigger guard).

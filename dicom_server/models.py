@@ -203,7 +203,8 @@ class DicomServerConfig(models.Model):
     # Transfer Syntax Support
     support_implicit_vr_little_endian = models.BooleanField(
         default=True,
-        help_text="Support Implicit VR Little Endian transfer syntax (1.2.840.10008.1.2)."
+        help_text="Support Implicit VR Little Endian transfer syntax (1.2.840.10008.1.2). "
+                  "This is the mandatory DICOM transfer syntax fallback (PS3.5 §10.1) and cannot be disabled."
     )
     support_explicit_vr_little_endian = models.BooleanField(
         default=True,
@@ -219,7 +220,8 @@ class DicomServerConfig(models.Model):
     )
     support_jpeg_lossless = models.BooleanField(
         default=True,
-        help_text="Support JPEG Lossless compression (1.2.840.10008.1.2.4.70)."
+        help_text="Support JPEG Lossless compression (1.2.840.10008.1.2.4.70, "
+                  "plus the legacy 1.2.840.10008.1.2.4.57 variant)."
     )
     support_jpeg2000_lossless = models.BooleanField(
         default=False,
@@ -326,6 +328,19 @@ class DicomServerConfig(models.Model):
             raise ValidationError(
                 'At least one transfer syntax must be supported.'
             )
+        
+        # F25: Implicit VR Little Endian is the mandatory transfer syntax
+        # fallback (DICOM PS3.5 §10.1): every implementation must support
+        # it, and a receiver must not reject all of a SOP class's contexts
+        # for transfer-syntax reasons. Disabling it would break senders that
+        # can only fall back to implicit VR, so it is required, not optional.
+        if not self.support_implicit_vr_little_endian:
+            raise ValidationError({
+                'support_implicit_vr_little_endian': (
+                    'Implicit VR Little Endian (1.2.840.10008.1.2) is the mandatory DICOM '
+                    'transfer syntax fallback (PS3.5 §10.1) and cannot be disabled.'
+                )
+            })
     
     def save(self, *args, **kwargs):
         # Run validation before saving

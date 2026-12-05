@@ -32,7 +32,14 @@ from pydicom.uid import (
     ExplicitVRLittleEndian,
     ExplicitVRBigEndian,
     JPEGBaseline8Bit as JPEGBaseline,
-    JPEGLosslessSV1 as JPEGLossless,
+    # NOTE (lossless-JPEG UIDs — do not "simplify" these aliases):
+    #   pydicom's JPEGLosslessSV1 *is* the standard 1.2.840.10008.1.2.4.70
+    #   ("JPEG Lossless, Non-hierarchical, First-Order Prediction") — the
+    #   syntax modalities mean by "lossless JPEG". pydicom's JPEGLossless is
+    #   the legacy 1.2.840.10008.1.2.4.57 (Process 14) variant. Both are
+    #   accepted (see _configure_transfer_syntaxes).
+    JPEGLossless as JPEGLosslessLegacy,   # 1.2.840.10008.1.2.4.57 (legacy)
+    JPEGLosslessSV1 as JPEGLossless,      # 1.2.840.10008.1.2.4.70 (standard)
     JPEG2000Lossless,
     RLELossless,
 )
@@ -86,6 +93,9 @@ class DicomSCPService:
             
             # Configure transfer syntaxes
             self._configure_transfer_syntaxes()
+            
+            # Configure requested contexts (needed for C-MOVE sub-operations)
+            self._configure_requested_contexts()
             
             # Set network parameters
             self.ae.maximum_pdu_size = self.config.max_pdu_size
@@ -183,8 +193,22 @@ class DicomSCPService:
                         StudyRootQueryRetrieveInformationModelGet,
                         Verification
                     ]:
+                        # Dual-role lock (F20). Verified against pynetdicom's
+                        # SCP_SCU_ROLES LUT (presentation.py):
+                        #  - a C-GET-SCU proposes (SCU=0, SCP=1) -> inverted
+                        #    roles: it receives, we act as storage SCU and
+                        #    send the C-STOREs on the association;
+                        #  - a plain storage SCU that explicitly proposes
+                        #    (SCU=1, SCP=0) keeps the default roles: we stay
+                        #    storage SCP, so C-STORE push still works while
+                        #    C-GET is enabled.
+                        # The previous lock (scu_role=False, scp_role=True)
+                        # rejected the second case (context result 1),
+                        # breaking C-STORE from senders that include SCP/SCU
+                        # Role Selection (e.g. dcmstow with -x) whenever
+                        # C-GET was enabled.
                         cx.scp_role = True
-                        cx.scu_role = False
+                        cx.scu_role = True
         else:
             # If not using C-GET/C-MOVE, only add specific storage contexts based on config
             if self.config.support_ct_image_storage:
@@ -237,7 +261,8 @@ class DicomSCPService:
             transfer_syntaxes.append(JPEGBaseline)
         
         if self.config.support_jpeg_lossless:
-            transfer_syntaxes.append(JPEGLossless)
+            transfer_syntaxes.append(JPEGLossless)        # 1.2.840.10008.1.2.4.70 (standard)
+            transfer_syntaxes.append(JPEGLosslessLegacy) # 1.2.840.10008.1.2.4.57 (legacy Process 14)
         
         if self.config.support_jpeg2000_lossless:
             transfer_syntaxes.append(JPEG2000Lossless)
@@ -249,6 +274,42 @@ class DicomSCPService:
         if transfer_syntaxes:
             for context in self.ae.supported_contexts:
                 context.transfer_syntax = transfer_syntaxes
+        
+        return transfer_syntaxes
+    
+    def _configure_requested_contexts(self):
+        """
+        Register *requested* presentation contexts on this AE (F21).
+        
+        pynetdicom's C-MOVE SCP opens the second (sub-operation) association
+        to the move destination with ``ae.associate(host, port, ...)`` and no
+        explicit request contexts — it uses the AE's ``requested_contexts``.
+        With an empty list ``AE.associate`` raises RuntimeError and every
+        inbound C-MOVE fails with a C515 final response and a misleading
+        "handler yielded an invalid destination" error (verified against
+        pynetdicom 3.0.4: service_class._move_scp -> ae.associate).
+        
+        The sub-operation association carries C-STOREs, so we request
+        storage contexts. When the full storage set is supported (Q/R
+        enabled), the standard 120-class storage set is requested —
+        AllStoragePresentationContexts has 170 items, over pynetdicom's
+        128-item requested-context limit. Transfer syntaxes are the
+        configured accept set (see _configure_transfer_syntaxes).
+        """
+        if not self.config.enable_c_move:
+            return
+        
+        transfer_syntaxes = self._configure_transfer_syntaxes()
+        if transfer_syntaxes:
+            self.ae.transfer_syntaxes = transfer_syntaxes
+        
+        for context in StoragePresentationContexts:
+            self.ae.add_requested_context(context.abstract_syntax)
+        
+        logger.info(
+            f"Registered {len(self.ae.requested_contexts)} requested storage "
+            f"context(s) for C-MOVE sub-operation associations"
+        )
     
     def start(self):
         """
