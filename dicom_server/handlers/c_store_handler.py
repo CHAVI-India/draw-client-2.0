@@ -44,6 +44,24 @@ _series_reception_state = {}
 _series_state_lock = Lock()
 
 
+def _status_with_error(status, comment, offending_element=None):
+    """F16: build a C-STORE status Dataset carrying an Error Comment.
+
+    pynetdicom's validate_status() copies the returned Dataset's elements
+    (Status / OffendingElement / ErrorComment) onto the C-STORE response, so
+    the peer's log shows *why* the instance was refused, not just the status
+    code. Error Comment is a short LO attribute, so keep it brief; the full
+    detail stays in our own logs and the DicomTransaction row.
+    """
+    from pydicom import Dataset
+    ds = Dataset()
+    ds.Status = status
+    ds.ErrorComment = str(comment)[:64]
+    if offending_element is not None:
+        ds.OffendingElement = offending_element
+    return ds
+
+
 def handle_c_store(service, event):
     """
     Handle C-STORE request - receive and store DICOM file.
@@ -85,7 +103,7 @@ def handle_c_store(service, event):
                 event,
                 error_message=f"Calling AE '{calling_ae}' not authorized"
             )
-            return 0xA710  # Refused: Not Authorized
+            return _status_with_error(0xA710, "Calling AE title not recognized")
         
         # OPTIMIZATION: Only decode dataset if validation or metadata extraction is needed
         # This avoids the expensive decode operation when not required
@@ -140,7 +158,11 @@ def handle_c_store(service, event):
                         update_service_status_async.delay({'total_errors': 1})
                         # Per NEMA §F.4.2.3.4.1.4 Table F.4.2-31: the dataset
                         # parsed but is not a valid instance of the SOP Class.
-                        return 0xA900  # Error: Data Set does not match SOP Class
+                        return _status_with_error(
+                            0xA900,
+                            "Data Set does not match SOP Class",
+                            offending_element=(0x0008, 0x0016),
+                        )
             logger.info(f"[TIMING] DICOM validation took {(time.time() - t5a)*1000:.2f}ms")
             
             # Extract DICOM metadata
@@ -189,7 +211,7 @@ def handle_c_store(service, event):
                 sop_class_uid=sop_class_uid,
                 error_message="Invalid storage path components"
             )
-            return 0xA710  # Refused: Not Authorized (path-escape input)
+            return _status_with_error(0xA710, "Invalid storage path (path escape)")
         
         # OPTIMIZATION: Write raw encoded dataset directly to file
         # This is MUCH faster than ds.save_as() as it skips decode/re-encode
@@ -212,7 +234,7 @@ def handle_c_store(service, event):
             )
             from ..tasks import update_service_status_async
             update_service_status_async.delay({'total_errors': 1})
-            return 0xA701  # Refused: Unable to perform requested operation
+            return _status_with_error(0xA701, f"Storage failure: {str(e)[:30]}")
         logger.info(f"[TIMING] File write took {(time.time() - t9)*1000:.2f}ms")
         
         file_size = os.path.getsize(file_path)
@@ -298,7 +320,7 @@ def handle_c_store(service, event):
         # Update error count asynchronously to avoid blocking
         from ..tasks import update_service_status_async
         update_service_status_async.delay({'total_errors': 1})
-        return 0xC000  # Error: Cannot understand (unparseable data set)
+        return _status_with_error(0xC000, "Cannot understand (unparseable data set)")
         
     except Exception as e:
         logger.error(f"C-STORE failed: {str(e)}")
@@ -313,7 +335,7 @@ def handle_c_store(service, event):
         update_service_status_async.delay({'total_errors': 1})
         # Anything reaching here is an infrastructure/storage failure (the
         # storage error paths return earlier), not a data problem.
-        return 0xA701  # Refused: Unable to perform requested operation
+        return _status_with_error(0xA701, "Unable to perform operation (internal error)")
 
 
 def _validate_dicom_dataset(ds):
@@ -570,8 +592,31 @@ def _trigger_task2_for_series(ae_title, series_uid):
         except DICOMSeries.DoesNotExist:
             logger.warning(f"[C-STORE] Cannot trigger chain: Series '{series_uid[:8]}...' not found in database")
             return {'status': 'error', 'reason': 'series_not_found'}
-        
-        # Mark series as fully read and update status to prevent Task1 reprocessing
+
+        # F18 dedup guard. Series completion is a *heuristic*: C-STORE has no
+        # "series complete" signal, so we trigger on association close. A
+        # series split across two associations (or two series interleaved on
+        # one) can finalize more than once, and the Task2->Task3->Task4 chain
+        # has no dedup of its own. An already-triggered series must not be
+        # fired a second time.
+        #
+        # Claim the series atomically: only the first caller can flip
+        # series_files_fully_read False -> True. If the conditional update
+        # affects zero rows, another association already triggered this series
+        # (closing the TOCTOU window a plain check-then-set would leave).
+        claimed = DICOMSeries.objects.filter(
+            pk=series.pk,
+            series_files_fully_read=False,
+        ).update(series_files_fully_read=True)
+        if not claimed:
+            logger.info(
+                f"[C-STORE] Series '{series_uid[:8]}...' already triggered "
+                f"(fully_read was already set); skipping duplicate chain trigger."
+            )
+            return {'status': 'skipped_duplicate', 'reason': 'already_triggered'}
+
+        # Mark status to prevent Task1 reprocessing (the fully_read flag above
+        # is the dedup key; this is the semantic state).
         series.series_files_fully_read = True
         series.series_processsing_status = ProcessingStatus.RULE_MATCHED  # Chain triggered, not UNPROCESSED
         series.save()
@@ -624,6 +669,13 @@ def finalize_series_for_ae_title(ae_title):
     
     Called when a C-STORE association is released to ensure the last series
     is marked as complete and Task2 is triggered.
+
+    Assumption (documented per the F18 audit): each series arrives within a
+    single association per modality. C-STORE defines no series-complete
+    signal (Storage Commitment is out of scope), so association close/abort
+    is the only practical boundary. The _trigger_task2_for_series dedup
+    guard keeps this safe against double finalization when that assumption
+    is violated.
     
     Args:
         ae_title: The calling AE Title whose association is closing

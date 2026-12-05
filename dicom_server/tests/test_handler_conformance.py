@@ -335,7 +335,7 @@ class CStoreStatusCodesTestCase(TestCase):
         with mock.patch('dicom_server.tasks.update_service_status_async') as m:
             m.delay.return_value = None
             status = handle_c_store(self.service, event)
-        self.assertEqual(status, 0xA710)
+        self.assertEqual(int(status.Status), 0xA710)
 
     def test_storage_failure_returns_0xA701(self):
         from dicom_server.handlers.c_store_handler import handle_c_store
@@ -344,7 +344,7 @@ class CStoreStatusCodesTestCase(TestCase):
              mock.patch('dicom_server.tasks.update_service_status_async') as m:
             m.delay.return_value = None
             status = handle_c_store(self.service, event)
-        self.assertEqual(status, 0xA701)
+        self.assertEqual(int(status.Status), 0xA701)
 
     def test_invalid_dataset_returns_0xA900(self):
         from dicom_server.handlers.c_store_handler import handle_c_store
@@ -359,7 +359,7 @@ class CStoreStatusCodesTestCase(TestCase):
              mock.patch('dicom_server.tasks.update_service_status_async') as m:
             m.delay.return_value = None
             status = handle_c_store(self.service, self._event())
-        self.assertEqual(status, 0xA900)
+        self.assertEqual(int(status.Status), 0xA900)
 
     def test_celery_failure_after_write_still_returns_success(self):
         """F13(c) — a broker error in the post-write status update must not
