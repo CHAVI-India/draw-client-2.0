@@ -595,9 +595,10 @@ and our handlers, for the behaviors the guides call out.
   supported) is unreachable by design**: we accept *all* storage contexts, so a peer can
   always negotiate a context for any SOP class it has. The guide's “the PACS won't take it”
   scenario therefore surfaces at *transfer-syntax* negotiation instead: if the peer holds
-  only a compressed syntax we don't have enabled (JPEG baseline/lossless, JPEG 2000, RLE are
-  config toggles, e.g. `support_jpeg_baseline`), that context is rejected and the send fails —
-  configuration, as the guide says, and the first place to look.
+  only syntaxes we don't advertise (the video-only MPEG2/MPEG4-HD/HEVC/HTJ2K families, the
+  SMPTE test syntaxes, or the withdrawn Deflated Explicit VR LE), that context is rejected
+  and the send fails — configuration, as the guide says, and the first place to look.
+  (Since the fixed full accept set, every still-image syntax in PS3.5 Annex A is offered.)
 - **No “duplicate” status**: C-STORE has no duplicate code; the receiver's behavior is a
   design choice. Our F14 *replace/upsert* policy is exactly that documented choice.
 - **Storage Commitment**: still out of scope (guide restates what it answers — “can the
@@ -690,16 +691,27 @@ our code, verified against `dicom_scp_service._configure_sop_classes` /
   We do **not** support Patient/Patient-Only or Study/Patient/Compound Root — a peer
   configured for a different QR information model gets result 3 on the QR contexts.
 
-*Transfer syntaxes we accept, per context (flags on `DicomServerConfig`):*
-| Flag | Default | Registeres |
-|---|---|---|
-| `support_implicit_vr_little_endian` | on | 1.2.840.10008.1.2 (mandatory fallback — see F25) |
-| `support_explicit_vr_little_endian` | on | 1.2.840.10008.1.2.1 |
-| `support_explicit_vr_big_endian` | off | 1.2.840.10008.1.2.2 (retired 2006; harmless) |
-| `support_jpeg_baseline` | **on** | 1.2.840.10008.1.2.4.50 — **lossy** |
-| `support_jpeg_lossless` | **on** | 1.2.840.10008.1.2.4.70 (standard; legacy 4.57 also accepted since P0) |
-| `support_jpeg2000_lossless` | off | 1.2.840.10008.1.2.4.90 (Lossless Only — the guide notes 4.90 must be listed separately from lossy-capable 4.91) |
-| `support_rle_lossless` | off | 1.2.840.10008.1.2.5 |
+*Transfer syntaxes we accept, per context* — the full standard set is always accepted
+(fixed `SUPPORTED_TRANSFER_SYNTAXES` in `dicom_server/models.py`; the former
+`DicomServerConfig` per-syntax flags were removed in migration 0027):
+| Syntax | UID |
+|---|---|
+| Implicit VR Little Endian (mandatory fallback — see F25) | 1.2.840.10008.1.2 |
+| Explicit VR Little Endian | 1.2.840.10008.1.2.1 |
+| Explicit VR Big Endian (retired 2006; harmless) | 1.2.840.10008.1.2.2 |
+| RLE Lossless | 1.2.840.10008.1.2.5 |
+| JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 |
+| JPEG Extended 2-byte (Process 14) — **lossy** | 1.2.840.10008.1.2.4.51 |
+| JPEG Extended 3-byte (Process 14) — **lossy** | 1.2.840.10008.1.2.4.52 |
+| JPEG Lossless legacy (Process 14) | 1.2.840.10008.1.2.4.57 |
+| JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 |
+| JPEG-LS Lossless | 1.2.840.10008.1.2.4.80 |
+| JPEG-LS Near Lossless — **lossy** | 1.2.840.10008.1.2.4.81 |
+| JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 |
+| JPEG 2000 Part 1 10-bit — **lossy** | 1.2.840.10008.1.2.4.91 |
+| JPEG 2000 Multi-component 12-bit — **lossy** | 1.2.840.10008.1.2.4.92 |
+| JPEG 2000 Multi-component (Process 14) — **lossy** | 1.2.840.10008.1.2.4.93 |
+| MPEG4 AVC/H.264 High Profile Level 4.1 | 1.2.840.10008.1.2.4.102 |
 
 *Outbound (SCU role — our C-STORE push and C-MOVE sub-operations):* the push proposes
 **all transfer syntaxes** per SOP class (the AE's default `transfer_syntaxes`;
@@ -709,9 +721,9 @@ Implementation Class UID **1.2.826.0.1.3680043.9.3811.3.0.4** and version name
 **PYNETDICOM_304** on every association (F26).
 
 *Lossy image compression policy (PS3.4 B.4.3.2 requires a storage SCP to document its
-0028,2110 policy):* we accept whatever the peer negotiates (lossy JPEG baseline by
-default; JPEG 2000 only the lossless-only variant; no JPEG Extended, no 4.91 lossy JPEG
-2000); we **never** validate or reject on Lossy Image Compression (0028,2110) — it is not
+0028,2110 policy):* we accept whatever the peer negotiates from the full standard set
+(all JPEG / JPEG-LS / JPEG 2000 families, including the lossy variants 4.50–4.52, 4.81,
+4.91–4.93); we **never** validate or reject on Lossy Image Compression (0028,2110) — it is not
 in the required-attributes set — and we never coerce or re-encode at store time (raw-bytes
 fast path, F17). A lossy-compressed series therefore arrives and stays exactly as sent.
 

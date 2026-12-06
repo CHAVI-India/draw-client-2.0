@@ -92,13 +92,11 @@ These settings are loaded once at service initialization and require a full serv
 - **`enable_c_get`** - Enable C-GET
 
 ### Transfer Syntax Support
-- **`support_implicit_vr_little_endian`** - Implicit VR Little Endian
-- **`support_explicit_vr_little_endian`** - Explicit VR Little Endian
-- **`support_explicit_vr_big_endian`** - Explicit VR Big Endian
-- **`support_jpeg_baseline`** - JPEG Baseline
-- **`support_jpeg_lossless`** - JPEG Lossless
-- **`support_jpeg2000_lossless`** - JPEG 2000 Lossless
-- **`support_rle_lossless`** - RLE Lossless
+All standard DICOM transfer syntaxes are always accepted; there is no
+per-syntax setting. The accept set is the fixed `SUPPORTED_TRANSFER_SYNTAXES`
+constant in `dicom_server/models.py` (PS3.5 Annex A: both VR syntaxes, Big
+Endian, RLE, all JPEG / JPEG-LS / JPEG 2000 families, MPEG4 High Profile).
+The former per-syntax flags were removed in migration 0027.
 
 ### Performance Monitoring
 - **`log_connection_attempts`** - Log connection attempts
@@ -119,11 +117,12 @@ external systems. The full statement, kept in sync, lives in
   and C-FIND/C-MOVE/C-GET on Patient Root (…4.1.2.1.{1,2,3}) and Study Root
   (…4.1.2.2.{1,2,3}) when Query/Retrieve is enabled. Patient-Only and
   Study/Patient/Compound Root models are not supported.
-- **Transfer syntaxes:** Implicit VR LE (on, mandatory, cannot be disabled),
-  Explicit VR LE (on), JPEG Baseline 4.50 lossy (on), JPEG Lossless 4.70 + legacy
-  4.57 (on), JPEG 2000 Lossless Only 4.90 (off), RLE 1.2.5 (off), Explicit VR BE
-  1.2.2 retired (off). Not supported: JPEG Extended 4.51, JPEG 2000 lossy-capable
-  4.91, Deflated Explicit VR LE 1.2.1.99.
+- **Transfer syntaxes:** the full standard set is always accepted — Implicit VR LE
+  (mandatory fallback), Explicit VR LE, Explicit VR BE, RLE Lossless, JPEG Baseline
+  4.50, JPEG Extended 4.51/4.52, JPEG Lossless 4.70 + legacy 4.57, JPEG-LS 4.80/4.81,
+  JPEG 2000 4.90/4.91/4.92/4.93, MPEG4 High Profile 4.102. Not supported: Deflated
+  Explicit VR LE 1.2.1.99 (withdrawn), the MPEG2/MPEG4-HD/HEVC/HTJ2K/JPIP video
+  families and the SMPTE test syntaxes.
 - **C-STORE:** storage level 2 (no coercion, no private-attribute stripping, no
   B000/B006/B007 warnings); duplicate SOP Instance UIDs replace the stored instance;
   failures return an Error Comment (plus Offending Element for SOP-class mismatch);

@@ -11,8 +11,9 @@ Conformance regressions for the SCP AE configuration (P0/P1 audit items):
   otherwise pynetdicom's C-MOVE sub-operation association
   (ae.associate without request contexts) raises RuntimeError and every
   inbound C-MOVE fails with C515.
-- F25: Implicit VR Little Endian is the mandatory transfer syntax fallback
-  (PS3.5 §10.1) and must not be disable-able.
+- The transfer-syntax accept set is the fixed full standard set
+  (SUPPORTED_TRANSFER_SYNTAXES, PS3.5 Annex A) — all syntaxes enabled,
+  including the mandatory Implicit VR LE fallback (PS3.5 §10.1).
 """
 
 import os
@@ -21,7 +22,6 @@ import tempfile
 import threading
 import time
 
-from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 
 from pynetdicom import AE, StoragePresentationContexts, evt
@@ -51,7 +51,7 @@ from pydicom.uid import (
 )
 
 from dicom_server.dicom_scp_service import DicomSCPService
-from dicom_server.models import DicomServerConfig
+from dicom_server.models import DicomServerConfig, SUPPORTED_TRANSFER_SYNTAXES
 
 STORAGE_CLASSES = (
     CTImageStorage,
@@ -89,28 +89,27 @@ def _context_for(service, abstract_syntax):
     raise AssertionError(f"{abstract_syntax} not in supported contexts")
 
 
-class LosslessJpegUidsTest(SimpleTestCase):
-    """F19 (as corrected): lossless-JPEG UID registration."""
+class TransferSyntaxSetTest(SimpleTestCase):
+    """The accept set is the fixed full standard set — all syntaxes
+    always registered (F19: both the 4.70 standard and 4.57 legacy
+    lossless-JPEG UIDs must be present)."""
 
-    def test_standard_470_registered_when_enabled(self):
-        svc = _make_service(support_jpeg_lossless=True)
+    def test_full_standard_set_registered(self):
+        svc = _make_service()
         ts = _context_for(svc, CTImageStorage).transfer_syntax
-        self.assertIn(JPEG_LOSSLESS_STANDARD_470, ts,
-                      "the standard 4.70 'lossless JPEG' must be accepted")
+        self.assertEqual(set(ts), set(SUPPORTED_TRANSFER_SYNTAXES))
+        # F19: lossless-JPEG pair
+        self.assertIn(JPEG_LOSSLESS_STANDARD_470, ts)
+        self.assertIn(JPEG_LOSSLESS_LEGACY_457, ts)
+        # previously optional syntaxes are now always on
+        self.assertIn(ExplicitVRBigEndian, ts)
+        self.assertIn(RLE_LOSSLESS, ts)
+        self.assertIn(JPEG2000_LOSSLESS, ts)
+        self.assertIn('1.2.840.10008.1.2.4.80', ts)   # JPEG-LS lossless
+        self.assertIn('1.2.840.10008.1.2.4.91', ts)   # JPEG 2000 10-bit
+        self.assertIn('1.2.840.10008.1.2.4.102', ts)  # MPEG4 High Profile
 
-    def test_legacy_457_registered_when_enabled(self):
-        svc = _make_service(support_jpeg_lossless=True)
-        ts = _context_for(svc, CTImageStorage).transfer_syntax
-        self.assertIn(JPEG_LOSSLESS_LEGACY_457, ts,
-                      "the legacy 4.57 variant should be accepted too")
-
-    def test_neither_registered_when_disabled(self):
-        svc = _make_service(support_jpeg_lossless=False)
-        ts = _context_for(svc, CTImageStorage).transfer_syntax
-        self.assertNotIn(JPEG_LOSSLESS_STANDARD_470, ts)
-        self.assertNotIn(JPEG_LOSSLESS_LEGACY_457, ts)
-
-    def test_implicit_and_explicit_on_by_default(self):
+    def test_implicit_and_explicit_registered(self):
         svc = _make_service()
         ts = _context_for(svc, CTImageStorage).transfer_syntax
         self.assertIn(ImplicitVRLittleEndian, ts)
@@ -181,8 +180,7 @@ class CMoveRequestedContextsTest(SimpleTestCase):
         self.assertLessEqual(len(svc.ae.requested_contexts), 128)
 
     def test_requested_contexts_use_configured_transfer_syntaxes(self):
-        svc = _make_service(enable_c_move=True, support_jpeg_baseline=False,
-                            support_rle_lossless=False)
+        svc = _make_service(enable_c_move=True)
         ct = [cx for cx in svc.ae.requested_contexts
               if cx.abstract_syntax == CTImageStorage][0]
         self.assertIn(ImplicitVRLittleEndian, ct.transfer_syntax)
@@ -433,43 +431,6 @@ class CMoveRequestedContextsTest(SimpleTestCase):
             dest_server.shutdown()
 
 
-class ImplicitVrRequiredTest(TestCase):
-    """F25: Implicit VR Little Endian must not be disable-able."""
-
-    def setUp(self):
-        # A preserved test DB (--keepdb) may carry a pk=1 config committed
-        # by the live integration suite (it writes rows outside the test
-        # transaction so the service subprocess can see them).
-        DicomServerConfig.objects.filter(pk=1).delete()
-
-    def test_clean_rejects_implicit_off(self):
-        cfg = DicomServerConfig(pk=1, ae_title='TEST_SCP',
-                                support_implicit_vr_little_endian=False)
-        with self.assertRaises(ValidationError) as ctx:
-            cfg.clean()
-        self.assertIn('support_implicit_vr_little_endian',
-                      ctx.exception.message_dict)
-
-    def test_save_rejects_implicit_off(self):
-        cfg = DicomServerConfig.objects.create(
-            pk=1, ae_title='TEST_SCP',
-        )
-        cfg.support_implicit_vr_little_endian = False
-        with self.assertRaises(ValidationError):
-            cfg.save()
-
-    def test_explicit_still_can_be_toggled(self):
-        cfg = DicomServerConfig.objects.create(
-            pk=1, ae_title='TEST_SCP',
-            support_explicit_vr_little_endian=False,
-        )
-        # Explicit VR off is allowed (implicit stays on).
-        self.assertFalse(cfg.support_explicit_vr_little_endian)
-        cfg.support_explicit_vr_little_endian = True
-        cfg.save()  # must not raise
-        self.assertTrue(cfg.support_explicit_vr_little_endian)
-
-
 class ImplementationIdentityTest(SimpleTestCase):
     """F26: the SCP AE presents a stable, self-defined implementation
     identity (PS3.5 Annex U), not pynetdicom's upgrade-volatile defaults."""
@@ -592,34 +553,20 @@ class StorageTransferSyntaxSourceTest(TestCase):
         cfg.save()
         return cfg
 
-    def test_default_flags(self):
+    def test_full_set_always_enabled(self):
         cfg = self._config()
         ts = cfg.storage_transfer_syntaxes()
-        self.assertEqual(ts[:2], [ImplicitVRLittleEndian, ExplicitVRLittleEndian],
-                         'implicit + explicit little-endian are on by default')
-        # lossless JPEG flag on by default: standard 4.70 before legacy 4.57
+        self.assertEqual(ts, list(SUPPORTED_TRANSFER_SYNTAXES))
+        self.assertIn(ImplicitVRLittleEndian, ts)
+        self.assertIn(ExplicitVRLittleEndian, ts)
+        # lossless-JPEG pair: standard 4.70 and legacy 4.57
         self.assertIn(JPEG_LOSSLESS_STANDARD_470, ts)
         self.assertIn(JPEG_LOSSLESS_LEGACY_457, ts)
-        self.assertLess(ts.index(JPEG_LOSSLESS_STANDARD_470),
-                        ts.index(JPEG_LOSSLESS_LEGACY_457))
-        self.assertNotIn(ExplicitVRBigEndian, ts)
-        self.assertNotIn(JPEG2000_LOSSLESS, ts)
-
-    def test_optional_flags(self):
-        cfg = self._config(
-            support_explicit_vr_big_endian=True,
-            support_jpeg2000_lossless=True,
-            support_rle_lossless=True,
-            support_jpeg_baseline=False,
-            support_jpeg_lossless=False,
-        )
-        ts = cfg.storage_transfer_syntaxes()
+        # previously optional syntaxes are always on
         self.assertIn(ExplicitVRBigEndian, ts)
         self.assertIn(JPEG2000_LOSSLESS, ts)
         self.assertIn(RLE_LOSSLESS, ts)
-        self.assertNotIn(JPEGBASELINE, ts)
-        self.assertNotIn(JPEG_LOSSLESS_STANDARD_470, ts)
-        self.assertNotIn(JPEG_LOSSLESS_LEGACY_457, ts)
+        self.assertIn(JPEGBASELINE, ts)
 
     def test_used_by_listener_ae(self):
         cfg = self._config()
@@ -670,12 +617,13 @@ class PushContextNarrowingTest(TestCase):
         cx = contexts[0]
         self.assertEqual(str(cx.abstract_syntax), str(CTImageStorage))
         ts = [str(t) for t in cx.transfer_syntax]
-        # configured defaults: implicit + explicit + lossless JPEGs — but
-        # NOT pynetdicom's default deflated / big-endian offer
+        # full standard set is always offered — including Big Endian and
+        # the compressed families — but NOT pynetdicom's default deflated offer
         self.assertIn('1.2.840.10008.1.2', ts)
         self.assertIn('1.2.840.10008.1.2.1', ts)
         self.assertNotIn('1.2.840.10008.1.2.1.99', ts, 'deflated never accepted')
-        self.assertNotIn('1.2.840.10008.1.2.2', ts, 'big-endian off by default')
+        self.assertIn('1.2.840.10008.1.2.2', ts, 'big-endian always on')
+        self.assertIn('1.2.840.10008.1.2.4.91', ts, 'J2K 10-bit always on')
 
     def test_push_contexts_fallback_without_config(self):
         from dicom_server.cstore_push_service import _required_storage_contexts

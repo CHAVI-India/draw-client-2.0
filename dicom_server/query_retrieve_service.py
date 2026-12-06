@@ -642,16 +642,41 @@ class DicomQueryRetrieveService:
     
     # Helper Methods
     
+    # Attributes to request in every C-FIND, per query level (PS3.4 C.4.2.2).
+    # An attribute present in the request with NO value is a universal match
+    # (it never restricts matching), and peers are supposed to return it in
+    # the response when present. Some peers — most notably the DCMTK-based
+    # Q/R SCPs (dcmqrscp / dcm4chee, self-id "OFFIS_DCMTK_xxx") — return
+    # ONLY the attributes present in the request identifier, so without
+    # these the match responses arrive stripped of PatientID/PatientName/
+    # UIDs and the query UI shows "Unknown" (verified live 2026-12-06:
+    # bare request -> 3 generic attrs; request with empty-valued attrs ->
+    # full match data). Peers like Orthanc ignore empty constraints and
+    # return their indexed attributes regardless, so including them is
+    # safe everywhere. (F30 removed these believing C-FIND has no return-tag
+    # concept — that broke DCMTK peers; restored with this rationale.)
+    _FIND_RETURN_ATTRIBUTES = {
+        'PATIENT': ('PatientID', 'PatientName', 'PatientBirthDate', 'PatientSex'),
+        'STUDY': ('PatientID', 'PatientName', 'StudyInstanceUID', 'StudyDate',
+                  'StudyTime', 'StudyDescription', 'AccessionNumber',
+                  'ModalitiesInStudy', 'NumberOfStudyRelatedSeries',
+                  'NumberOfStudyRelatedInstances'),
+        'SERIES': ('StudyInstanceUID', 'SeriesInstanceUID', 'Modality',
+                   'SeriesNumber', 'SeriesDescription',
+                   'NumberOfSeriesRelatedInstances'),
+        'IMAGE': ('StudyInstanceUID', 'SeriesInstanceUID', 'SOPInstanceUID',
+                  'InstanceNumber'),
+    }
+    
     def _build_query_dataset(self, query_level, query_params):
         """Build DICOM dataset for C-FIND query.
 
-        Only attributes that actually have a value are included. C-FIND has
-        no "return tags" concept — the SCP returns the attributes supported
-        for the queried level — and empty-valued key attributes are at best
-        ignored (PS3.4 universal matching / Orthanc's explicit ignore) and at
-        worst rejected by stricter peers, so they must not be sent. (The old
-        version of this method stuffed ~9 empty attributes into every
-        STUDY-level query.)
+        Contains the query level, the attributes the user actually set
+        (with their values), and — as empty-valued universal matches — the
+        standard attributes for the level we want back in the response
+        (see ``_FIND_RETURN_ATTRIBUTES``). The empty-valued attributes are
+        required for interop with DCMTK-based Q/R SCPs, which return only
+        what was requested; they are harmless for peers that ignore them.
         """
         ds = Dataset()
         ds.QueryRetrieveLevel = query_level
@@ -660,6 +685,12 @@ class DicomQueryRetrieveService:
         for tag, value in query_params.items():
             if value not in (None, ''):
                 setattr(ds, tag, value)
+        
+        # Request the standard attributes for this level so peers include
+        # them in the match responses (empty value = universal match).
+        for attr in self._FIND_RETURN_ATTRIBUTES.get(query_level, ()):
+            if getattr(ds, attr, None) in (None, ''):
+                setattr(ds, attr, '')
         
         return ds
     

@@ -582,13 +582,17 @@ class CFindAbortStatusTest(TestCase):
 
 
 class CFindQueryBuilderTest(TestCase):
-    """A C-FIND request must contain ONLY the attributes the user set.
+    """A C-FIND request contains the user's keys (with values) plus the
+    level's standard attributes as empty-valued universal matches.
 
-    The old _build_query_dataset stuffed ~9 empty-valued attributes into
-    every STUDY-level query (there is no "return tags" concept in C-FIND).
-    Orthanc 1.12 explicitly ignores empty constraints (and its C-FIND
-    handler rejects unknown-modality callers with an A-ABORT, 2026-12-05
-    production incident), but stricter peers need not tolerate empty keys.
+    The empty-valued attributes are NOT dropped: DCMTK-based Q/R SCPs
+    (dcmqrscp / dcm4chee, "OFFIS_DCMTK_xxx") return only the attributes
+    present in the request identifier, so without them match responses
+    arrive stripped of PatientID/PatientName/UIDs ("Unknown" in the UI).
+    PS3.4 C.4.2.2: an attribute with no value is a universal match and
+    must not restrict matching; peers like Orthanc ignore it.
+    (2026-12-06: F30's "clean query datasets" removed these and broke
+    the DCMTK peer; restored with this rationale.)
     """
 
     def setUp(self):
@@ -598,20 +602,32 @@ class CFindQueryBuilderTest(TestCase):
             DicomQueryRetrieveService)
         self.svc = DicomQueryRetrieveService()
 
-    def test_study_level_sends_only_user_keys(self):
-        ds = self.svc._build_query_dataset(
-            'STUDY', {'PatientID': '*'})
-        tags = [e.tag for e in ds]
-        self.assertEqual(tags, [(0x0008, 0x0052), (0x0010, 0x0020)],
-                         'exactly QueryRetrieveLevel + the user key, '
-                         'nothing empty')
-        self.assertEqual(ds.PatientID, '*')
+    def test_study_level_includes_return_attributes(self):
+        ds = self.svc._build_query_dataset('STUDY', {})
+        tags = {int(t) for t in (e.tag for e in ds)}
+        self.assertIn(0x00080052, tags)  # QueryRetrieveLevel
+        # user-unset attributes are requested as empty universal matches
+        self.assertEqual(ds.PatientID, '')
+        self.assertEqual(ds.PatientName, '')
+        self.assertEqual(ds.StudyInstanceUID, '')
+        self.assertEqual(ds.StudyDate, '')
+        self.assertEqual(ds.AccessionNumber, '')
+        self.assertEqual(ds.NumberOfStudyRelatedSeries, '')
+        self.assertEqual(ds.NumberOfStudyRelatedInstances, '')
 
-    def test_empty_values_are_dropped(self):
+    def test_user_values_override_return_attributes(self):
+        ds = self.svc._build_query_dataset('STUDY', {'PatientID': '*'})
+        self.assertEqual(ds.PatientID, '*')
+        # the other standard attributes are still requested
+        self.assertEqual(ds.PatientName, '')
+        self.assertEqual(ds.StudyInstanceUID, '')
+
+    def test_empty_user_values_become_return_requests(self):
         ds = self.svc._build_query_dataset(
             'PATIENT', {'PatientName': '', 'PatientID': '123'})
-        self.assertFalse(hasattr(ds, 'PatientName'))
         self.assertEqual(ds.PatientID, '123')
+        self.assertEqual(ds.PatientName, '')
+        self.assertEqual(ds.PatientSex, '')  # level standard attribute
 
 
 class CStoreFailureLoggingTest(TestCase):

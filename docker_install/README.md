@@ -319,25 +319,34 @@ it does not change when the underlying pynetdicom library is upgraded.
   C-GET-SCP can send C-STORE sub-operations, plus the node's C-MOVE/C-GET context and
   the C-FIND models (≤ 128 presentation contexts per association).
 
-**Transfer syntaxes (accepted, per context):**
+**Transfer syntaxes (accepted, per context):** the full standard set is always
+accepted (fixed `SUPPORTED_TRANSFER_SYNTAXES` in `dicom_server/models.py` — no
+per-syntax configuration):
 
-| Syntax | UID | Default |
-|---|---|---|
-| Implicit VR Little Endian | 1.2.840.10008.1.2 | on (mandatory fallback; cannot be disabled) |
-| Explicit VR Little Endian | 1.2.840.10008.1.2.1 | on |
-| JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 | on |
-| JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 | on |
-| JPEG Lossless legacy (Process 14) | 1.2.840.10008.1.2.4.57 | on |
-| JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 | off |
-| RLE Lossless | 1.2.840.10008.1.2.5 | off |
-| Explicit VR Big Endian (retired) | 1.2.840.10008.1.2.2 | off |
+| Syntax | UID |
+|---|---|
+| Implicit VR Little Endian | 1.2.840.10008.1.2 (mandatory fallback) |
+| Explicit VR Little Endian | 1.2.840.10008.1.2.1 |
+| Explicit VR Big Endian (retired) | 1.2.840.10008.1.2.2 |
+| RLE Lossless | 1.2.840.10008.1.2.5 |
+| JPEG Baseline (Process 1) — **lossy** | 1.2.840.10008.1.2.4.50 |
+| JPEG Extended 2-byte (Process 14) — **lossy** | 1.2.840.10008.1.2.4.51 |
+| JPEG Extended 3-byte (Process 14) — **lossy** | 1.2.840.10008.1.2.4.52 |
+| JPEG Lossless legacy (Process 14) | 1.2.840.10008.1.2.4.57 |
+| JPEG Lossless, 1st-Order Prediction | 1.2.840.10008.1.2.4.70 |
+| JPEG-LS Lossless | 1.2.840.10008.1.2.4.80 |
+| JPEG-LS Near Lossless — **lossy** | 1.2.840.10008.1.2.4.81 |
+| JPEG 2000 (Lossless Only) | 1.2.840.10008.1.2.4.90 |
+| JPEG 2000 Part 1 10-bit — **lossy** | 1.2.840.10008.1.2.4.91 |
+| JPEG 2000 Part 1 Multi-component 12-bit — **lossy** | 1.2.840.10008.1.2.4.92 |
+| JPEG 2000 Multi-component (Process 14) — **lossy** | 1.2.840.10008.1.2.4.93 |
+| MPEG4 AVC/H.264 High Profile Level 4.1 | 1.2.840.10008.1.2.4.102 |
 
-**Not supported:** JPEG Extended (Process 2/4, 1.2.840.10008.1.2.4.51), JPEG 2000
-lossy-capable (1.2.840.10008.1.2.4.91), Deflated Explicit VR Little Endian
-(1.2.840.10008.1.2.1.99). If a peer's only viable encoding is an unsupported one
-(e.g. JPEG Extended-only, lossy JPEG 2000-only), it cannot send here; the standard
-remedy is the fallback to Implicit VR Little Endian, which every sender must be able
-to offer.
+**Not supported:** Deflated Explicit VR Little Endian
+(1.2.840.10008.1.2.1.99, withdrawn from the standard), the MPEG2 / MPEG4-HD / HEVC /
+HTJ2K / JPIP video-only families, and the SMPTE test syntaxes. Encapsulated (compressed)
+files are stored as received; whether the in-app viewer can decode a given encoding
+is independent of whether the server accepts it.
 
 **C-STORE policy (PS3.4 B.4.3.2 storage-SCP conformance):** storage level 2 — the
 received data set is stored as received; no elements are coerced, no private or
@@ -346,7 +355,7 @@ Duplicates (same SOP Instance UID) **replace** the stored instance (upsert). Fai
 C-STORE responses carry an Error Comment (and, for the SOP-class-mismatch case, an
 Offending Element) so the sender's association log explains the refusal.
 **Lossy Image Compression (0028,2110):** never validated, never rejected; lossy series
-are accepted when a lossy transfer syntax is enabled and stored as sent; lossiness is
+are accepted and stored as sent; lossiness is
 one-way and is never corrected or re-encoded (de-identification writes a separate
 copy; the stored original is untouched). Series-completion detection is heuristic
 (association close) — the server assumes each series arrives within a single

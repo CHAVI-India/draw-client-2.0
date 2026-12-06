@@ -66,7 +66,7 @@ def dicom_server_config(request):
         form = DicomServerConfigForm(request.POST, instance=config)
         if form.is_valid():
             form.save()
-            messages.success(request, 'DICOM server configuration updated successfully.')
+            messages.success(request, 'Configuration saved. Restart the DICOM service (docker, systemd, or your supervisor) for network and protocol changes to take effect.')
             return redirect('dicom_server:config')
         else:
             logger.error(f"Form validation errors: {list(form.errors.keys())}")

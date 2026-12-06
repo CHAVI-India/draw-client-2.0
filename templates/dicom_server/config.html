@@ -36,18 +36,6 @@
     <form method="post" class="space-y-6">
         {% csrf_token %}
         
-        <!-- Service note: standalone process (no in-UI start/stop) -->
-        <div class="bg-white rounded-lg shadow-md p-6">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">DICOM Service</h2>
-            <p class="text-sm text-gray-600">
-                The DICOM service runs as a <strong>separate process</strong> (not inside this web app)
-                and is supervised by your deployment (Docker Compose or systemd).
-                Settings on this page configure that service — the running
-                service picks up changes automatically (e.g. which DIMSE
-                operations are enabled, the listen port, allowed AE titles).
-            </p>
-        </div>
-
         <!-- Network Configuration -->
         <div class="bg-white rounded-lg shadow-md p-6">
             <h2 class="text-xl font-semibold text-gray-900 mb-4">Network Configuration</h2>
@@ -292,56 +280,6 @@
                         <span class="text-sm font-medium text-gray-700">Secondary Capture</span>
                     </label>
                     <p class="text-xs text-gray-500 mt-1 ml-6">Screenshots and derived images</p>
-                </div>
-            </div>
-        </div>
-
-        <!-- Transfer Syntax Support -->
-        <div class="bg-white rounded-lg shadow-md p-6">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">Transfer Syntax Support</h2>
-            <p class="text-sm text-gray-600 mb-4">At least one transfer syntax must be enabled.</p>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_implicit_vr_little_endian }}
-                        <span class="text-sm font-medium text-gray-700">Implicit VR Little Endian</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_explicit_vr_little_endian }}
-                        <span class="text-sm font-medium text-gray-700">Explicit VR Little Endian</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_explicit_vr_big_endian }}
-                        <span class="text-sm font-medium text-gray-700">Explicit VR Big Endian</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_jpeg_baseline }}
-                        <span class="text-sm font-medium text-gray-700">JPEG Baseline</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_jpeg_lossless }}
-                        <span class="text-sm font-medium text-gray-700">JPEG Lossless</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_jpeg2000_lossless }}
-                        <span class="text-sm font-medium text-gray-700">JPEG 2000 Lossless</span>
-                    </label>
-                </div>
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.support_rle_lossless }}
-                        <span class="text-sm font-medium text-gray-700">RLE Lossless</span>
-                    </label>
                 </div>
             </div>
         </div>

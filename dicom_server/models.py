@@ -11,17 +11,52 @@ from pydicom.uid import (
     ExplicitVRLittleEndian,
     ExplicitVRBigEndian,
     JPEGBaseline8Bit,
+    JPEGExtended12Bit,        # 1.2.840.10008.1.2.4.51
     # NOTE (lossless-JPEG UIDs — do not "simplify" these aliases):
     #   pydicom's JPEGLosslessSV1 *is* the standard 1.2.840.10008.1.2.4.70
     #   ("JPEG Lossless, Non-hierarchical, First-Order Prediction");
     #   pydicom's JPEGLossless is the legacy 1.2.840.10008.1.2.4.57 (Process 14).
     JPEGLossless as JPEGLosslessProcess14,
     JPEGLosslessSV1 as JPEGLosslessFirstOrder,
-    JPEG2000Lossless,
+    JPEGLSLossless,           # 1.2.840.10008.1.2.4.80
+    JPEGLSNearLossless,       # 1.2.840.10008.1.2.4.81
+    JPEG2000Lossless,         # 1.2.840.10008.1.2.4.90
+    JPEG2000,                 # 1.2.840.10008.1.2.4.91 (10-bit)
+    JPEG2000MCLossless,       # 1.2.840.10008.1.2.4.92 (12-bit)
+    JPEG2000MC,               # 1.2.840.10008.1.2.4.93
+    MPEG4HP41,                # 1.2.840.10008.1.2.4.102
     RLELossless,
 )
 
 # Create your models here
+
+# Complete DICOM transfer-syntax accept set (PS3.5 Annex A, all families):
+# the two mandatory VR syntaxes, Big Endian, RLE, JPEG baseline/extended/
+# lossless (incl. the legacy 4.57 Process-14 family), JPEG-LS, JPEG 2000
+# (lossless, 10-bit, 12-bit, multi-component) and MPEG4 High Profile.
+# The server stores encapsulated pixel data as-is, so accepting a syntax
+# costs nothing at receive time; access control is enforced separately via
+# AE/IP validation. Not advertised: Deflated Explicit VR LE (1.2.1.99,
+# withdrawn from the standard), the MPEG2 / MPEG4-HD / HEVC / HTJ2K / JPIP
+# video-only families, and the SMPTE test syntaxes.
+SUPPORTED_TRANSFER_SYNTAXES = (
+    ImplicitVRLittleEndian,
+    ExplicitVRLittleEndian,
+    ExplicitVRBigEndian,
+    RLELossless,
+    JPEGBaseline8Bit,                      # 1.2.840.10008.1.2.4.50
+    JPEGExtended12Bit,                     # 1.2.840.10008.1.2.4.51
+    '1.2.840.10008.1.2.4.52',              # JPEG Extended 3-byte pixel (not a pydicom constant)
+    JPEGLosslessProcess14,                 # 1.2.840.10008.1.2.4.57 (legacy)
+    JPEGLosslessFirstOrder,                # 1.2.840.10008.1.2.4.70
+    JPEGLSLossless,
+    JPEGLSNearLossless,
+    JPEG2000Lossless,
+    JPEG2000,
+    JPEG2000MCLossless,
+    JPEG2000MC,
+    MPEG4HP41,
+)
 
 class DicomServerConfig(models.Model):
     """
@@ -223,36 +258,10 @@ class DicomServerConfig(models.Model):
     )
     
     # Transfer Syntax Support
-    support_implicit_vr_little_endian = models.BooleanField(
-        default=True,
-        help_text="Support Implicit VR Little Endian transfer syntax (1.2.840.10008.1.2). "
-                  "This is the mandatory DICOM transfer syntax fallback (PS3.5 §10.1) and cannot be disabled."
-    )
-    support_explicit_vr_little_endian = models.BooleanField(
-        default=True,
-        help_text="Support Explicit VR Little Endian transfer syntax (1.2.840.10008.1.2.1)."
-    )
-    support_explicit_vr_big_endian = models.BooleanField(
-        default=False,
-        help_text="Support Explicit VR Big Endian transfer syntax (1.2.840.10008.1.2.2)."
-    )
-    support_jpeg_baseline = models.BooleanField(
-        default=True,
-        help_text="Support JPEG Baseline compression (1.2.840.10008.1.2.4.50)."
-    )
-    support_jpeg_lossless = models.BooleanField(
-        default=True,
-        help_text="Support JPEG Lossless compression (1.2.840.10008.1.2.4.70, "
-                  "plus the legacy 1.2.840.10008.1.2.4.57 variant)."
-    )
-    support_jpeg2000_lossless = models.BooleanField(
-        default=False,
-        help_text="Support JPEG 2000 Lossless compression (1.2.840.10008.1.2.4.90)."
-    )
-    support_rle_lossless = models.BooleanField(
-        default=False,
-        help_text="Support RLE Lossless compression (1.2.840.10008.1.2.5)."
-    )
+    # All standard DICOM transfer syntaxes are accepted (see
+    # SUPPORTED_TRANSFER_SYNTAXES above). This used to be per-syntax
+    # checkboxes; they were removed because the accept set is now fixed —
+    # the DB columns were dropped in migration 0027.
     
     
     # Logging & Monitoring
@@ -325,32 +334,15 @@ class DicomServerConfig(models.Model):
         verbose_name_plural = "DICOM Server Configuration"
     
     def storage_transfer_syntaxes(self):
-        """Transfer syntax UIDs this deployment accepts/sends, from the
-        storage TS flags.
+        """The full transfer-syntax accept set (SUPPORTED_TRANSFER_SYNTAXES).
 
-        Single source of truth for the configured accept set — used by the
-        SCP listener (supported contexts), the QR service (C-GET
-        sub-operation contexts, F27) and outbound C-STORE push
-        (association-request TS list, outbound-TS narrowing). Implicit VR
-        LE is the mandatory fallback (PS3.5 §10.1; F25 keeps it on).
+        Single source of truth — used by the SCP listener (supported
+        contexts), the QR service (C-GET sub-operation contexts, F27) and
+        outbound C-STORE push (association-request TS list, outbound-TS
+        narrowing). All standard syntaxes are always enabled; Implicit VR
+        LE remains the mandatory fallback (PS3.5 §10.1).
         """
-        transfer_syntaxes = []
-        if self.support_implicit_vr_little_endian:
-            transfer_syntaxes.append(ImplicitVRLittleEndian)
-        if self.support_explicit_vr_little_endian:
-            transfer_syntaxes.append(ExplicitVRLittleEndian)
-        if self.support_explicit_vr_big_endian:
-            transfer_syntaxes.append(ExplicitVRBigEndian)
-        if self.support_jpeg_baseline:
-            transfer_syntaxes.append(JPEGBaseline8Bit)
-        if self.support_jpeg_lossless:
-            transfer_syntaxes.append(JPEGLosslessFirstOrder)  # 1.2.840.10008.1.2.4.70 (standard)
-            transfer_syntaxes.append(JPEGLosslessProcess14)   # 1.2.840.10008.1.2.4.57 (legacy)
-        if self.support_jpeg2000_lossless:
-            transfer_syntaxes.append(JPEG2000Lossless)
-        if self.support_rle_lossless:
-            transfer_syntaxes.append(RLELossless)
-        return transfer_syntaxes
+        return list(SUPPORTED_TRANSFER_SYNTAXES)
     
     def clean(self):
         """
@@ -371,26 +363,8 @@ class DicomServerConfig(models.Model):
                 'At least one DIMSE service (C-ECHO, C-STORE, C-FIND, C-MOVE, or C-GET) must be enabled.'
             )
         
-        # Ensure at least one transfer syntax is supported
-        if not any([self.support_implicit_vr_little_endian, self.support_explicit_vr_little_endian,
-                    self.support_explicit_vr_big_endian, self.support_jpeg_baseline,
-                    self.support_jpeg_lossless, self.support_jpeg2000_lossless, self.support_rle_lossless]):
-            raise ValidationError(
-                'At least one transfer syntax must be supported.'
-            )
-        
-        # F25: Implicit VR Little Endian is the mandatory transfer syntax
-        # fallback (DICOM PS3.5 §10.1): every implementation must support
-        # it, and a receiver must not reject all of a SOP class's contexts
-        # for transfer-syntax reasons. Disabling it would break senders that
-        # can only fall back to implicit VR, so it is required, not optional.
-        if not self.support_implicit_vr_little_endian:
-            raise ValidationError({
-                'support_implicit_vr_little_endian': (
-                    'Implicit VR Little Endian (1.2.840.10008.1.2) is the mandatory DICOM '
-                    'transfer syntax fallback (PS3.5 §10.1) and cannot be disabled.'
-                )
-            })
+        # Transfer syntaxes are always the full standard set
+        # (SUPPORTED_TRANSFER_SYNTAXES) — nothing to validate.
     
     def save(self, *args, **kwargs):
         # Run validation before saving

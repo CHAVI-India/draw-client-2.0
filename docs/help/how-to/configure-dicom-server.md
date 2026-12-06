@@ -1,7 +1,7 @@
 ---
 title: Configure the DICOM server
 summary: Start and stop the built-in DICOM service, tune its network/storage/security settings, and control which senders are allowed.
-updated: '2026-11-30'
+updated: '2026-12-06'
 status: current
 audience: admin-staff
 ------
@@ -57,14 +57,19 @@ The settings, top to bottom:
 | **DIMSE Services** | which services are enabled: **C-ECHO**, **C-STORE**, **C-FIND**, **C-MOVE**, **C-GET** |
 | **Query/Retrieve Configuration** | **Max Query Results** for C-FIND |
 | **Storage SOP Classes** | which DICOM image classes are accepted (CT, MR, RT Structure Set, RT Plan, RT Dose, Secondary Capture) |
-| **Transfer Syntax Support** | accepted transfer syntaxes (Implicit VR Little Endian, Explicit VR Little Endian, JPEG variants, RLE, …) |
 | **Logging & Monitoring** | **Logging Level**, **Log Connection Attempts**, **Log Received Files**, **Enable Performance Metrics** |
 | **Validation Settings** | **Validate DICOM on Receive**, **Reject Invalid DICOM** |
 
-Save with **Save Configuration**.
+Save with **Save Configuration**. After saving, restart the DICOM service for
+network and protocol settings (AE Title, Host/Port, DIMSE services, SOP
+classes, timeouts) to take effect — for example `docker compose restart
+dicom-scp` in Docker or `systemctl restart dicom-service` under systemd.
 
 > **Note:** the storage *folder* is set from System Configuration, not here —
 > see [System configuration](/help/how-to/system-configuration/).
+>
+> The server accepts **all standard DICOM transfer syntaxes** (Implicit/Explicit
+> VR, JPEG, JPEG-LS, JPEG 2000, RLE, MPEG4) — there is no per-syntax setting.
 
 ## Controlling who can push (AE titles)
 
@@ -93,8 +98,9 @@ A: Check that the port is free (the endpoint is shown in Service Status) and
 
 **Q: A modality can't associate.**
 A: In order: (1) calling AE title allowed (Remote Nodes), (2) IP allowed if
-  **Require IP Validation** is on, (3) port reachable, (4) the modality's
-  transfer syntax is enabled in **Transfer Syntax Support**.
+  **Require IP Validation** is on, (3) port reachable, (4) after changing any
+  network/protocol setting, the service was restarted — then check the DICOM
+  server log for the association rejection reason.
 
 **Q: **Total Errors** is climbing.**
 A: Open **Recent Transactions → View All** to see which transactions failed

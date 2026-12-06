@@ -46,12 +46,6 @@ class DicomServerConfigAdmin(admin.ModelAdmin):
             'fields': ('max_query_results',),
             'description': 'Maximum number of results to return for C-FIND queries. Affects C-MOVE/C-GET operations.'
         }),
-        ('Transfer Syntax Support', {
-            'fields': ('support_implicit_vr_little_endian', 'support_explicit_vr_little_endian',
-                      'support_explicit_vr_big_endian', 'support_jpeg_baseline',
-                      'support_jpeg_lossless', 'support_jpeg2000_lossless', 'support_rle_lossless'),
-            'classes': ('collapse',)
-        }),
         ('Logging & Monitoring', {
             'fields': ('logging_level', 'log_connection_attempts', 'log_received_files', 'enable_performance_metrics')
         }),
