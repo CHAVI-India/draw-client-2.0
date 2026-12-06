@@ -612,3 +612,84 @@ class CFindQueryBuilderTest(TestCase):
             'PATIENT', {'PatientName': '', 'PatientID': '123'})
         self.assertFalse(hasattr(ds, 'PatientName'))
         self.assertEqual(ds.PatientID, '123')
+
+
+class CStoreFailureLoggingTest(TestCase):
+    """Failure logging hardening (2026-12-05): failure lines must identify
+    the peer (AE title + source IP), name the cause, and unexpected
+    exceptions must carry their traceback into the LOG FILE (exc_info),
+    not just stderr (the old code used traceback.print_exc() in
+    _process_cstore_file_to_database, which never reached the log file)."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
+        self.config = DicomServerConfig.objects.create(
+            ae_title='TEST_SCP', host='127.0.0.1', port=11113,
+            validate_dicom_on_receive=True,
+            reject_invalid_dicom=True,
+            trigger_processing_chain=False,
+        )
+        path = _make_ct_file(self.temp_dir, '1.9.9.50')
+        with open(path, 'rb') as f:
+            self.file_bytes = f.read()
+        self.service = types.SimpleNamespace(
+            config=self.config,
+            _validate_calling_ae=lambda ae: True,
+            _log_transaction=lambda *a, **k: None,
+        )
+
+    def _event(self):
+        file_meta = FileMetaDataset()
+        file_meta.MediaStorageSOPClassUID = CT_STORAGE
+        file_meta.MediaStorageSOPInstanceUID = '1.9.9.50'
+        file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+        return types.SimpleNamespace(
+            assoc=types.SimpleNamespace(
+                requestor=types.SimpleNamespace(
+                    ae_title='MODALITY', address='10.1.2.3')),
+            context=types.SimpleNamespace(transfer_syntax=ExplicitVRLittleEndian),
+            file_meta=file_meta,
+            encoded_dataset=lambda: self.file_bytes,
+        )
+
+    def test_validate_returns_missing_tag_list(self):
+        from dicom_server.handlers import c_store_handler
+        bad = Dataset()
+        bad.PatientID = 'PT'
+        self.assertEqual(
+            set(c_store_handler._validate_dicom_dataset(bad)),
+            {'StudyInstanceUID', 'SeriesInstanceUID', 'SOPInstanceUID'})
+        good = dcmread(_make_ct_file(self.temp_dir, '1.9.9.51'))
+        self.assertEqual(c_store_handler._validate_dicom_dataset(good), [])
+
+    def test_invalid_dataset_log_names_peer_and_missing_tags(self):
+        from dicom_server.handlers.c_store_handler import handle_c_store
+        bad = Dataset()
+        bad.PatientID = 'PT'
+        with mock.patch('pydicom.dcmread', return_value=bad), \
+             mock.patch('dicom_server.tasks.update_service_status_async') as m, \
+             self.assertLogs('dicom_server', level='ERROR') as cm:
+            m.delay.return_value = None
+            handle_c_store(self.service, self._event())
+        joined = '\n'.join(cm.output)
+        self.assertIn('MODALITY', joined)
+        self.assertIn('10.1.2.3', joined)
+        self.assertIn('StudyInstanceUID', joined)
+
+    def test_unexpected_failure_log_has_traceback_and_peer(self):
+        """Top-level catch: peer identity + exc_info (traceback in the
+        log file, not just stderr)."""
+        from dicom_server.handlers.c_store_handler import handle_c_store
+        with mock.patch('dicom_server.tasks.update_service_status_async') as m, \
+             mock.patch.object(self.service, '_log_transaction',
+                               side_effect=RuntimeError('db down')), \
+             self.assertLogs('dicom_server', level='ERROR') as cm:
+            m.delay.return_value = None
+            handle_c_store(self.service, self._event())
+        joined = '\n'.join(cm.output)
+        self.assertIn('C-STORE failed', joined)
+        self.assertIn('MODALITY', joined)
+        self.assertIn('10.1.2.3', joined)
+        self.assertTrue(any(r.exc_info for r in cm.records),
+                        'unexpected failures must log the traceback (exc_info)')

@@ -96,7 +96,7 @@ def handle_c_store(service, event):
         ae_valid = service._validate_calling_ae(calling_ae)
         logger.info(f"[TIMING] AE validation took {(time.time() - t2)*1000:.2f}ms")
         if not ae_valid:
-            logger.warning(f"C-STORE rejected: Calling AE '{calling_ae}' not authorized")
+            logger.warning(f"C-STORE rejected: Calling AE '{calling_ae}' not authorized (from {remote_ip})")
             service._log_transaction(
                 'C-STORE',
                 'REJECTED',
@@ -144,8 +144,13 @@ def handle_c_store(service, event):
             # Validate DICOM if required (use fresh config)
             t5a = time.time()
             if fresh_config.validate_dicom_on_receive:
-                if not _validate_dicom_dataset(ds):
-                    logger.error("C-STORE rejected: Invalid DICOM dataset")
+                missing = _validate_dicom_dataset(ds)
+                if missing:
+                    logger.error(
+                        f"C-STORE rejected from {calling_ae} ({remote_ip}): "
+                        f"invalid DICOM dataset — missing required tag(s): "
+                        f"{', '.join(missing)}"
+                    )
                     if fresh_config.reject_invalid_dicom:
                         service._log_transaction(
                             'C-STORE',
@@ -310,29 +315,47 @@ def handle_c_store(service, event):
         return 0x0000  # Success
         
     except InvalidDicomError as e:
-        logger.error(f"C-STORE failed: Invalid DICOM - {str(e)}")
-        service._log_transaction(
-            'C-STORE',
-            'FAILURE',
-            event,
-            error_message=f"Invalid DICOM: {str(e)}"
-        )
-        # Update error count asynchronously to avoid blocking
+        logger.error(f"C-STORE failed: Invalid DICOM - {str(e)} — {calling_ae} ({remote_ip})")
+        try:
+            service._log_transaction(
+                'C-STORE',
+                'FAILURE',
+                event,
+                error_message=f"Invalid DICOM: {str(e)}"
+            )
+        except Exception as log_err:  # noqa: BLE001 - log-and-continue by design
+            logger.error(f"C-STORE: could not record FAILURE transaction: {log_err}")
         from ..tasks import update_service_status_async
-        update_service_status_async.delay({'total_errors': 1})
+        try:
+            update_service_status_async.delay({'total_errors': 1})
+        except Exception as log_err:  # noqa: BLE001 - best-effort counter
+            logger.error(f"C-STORE: could not update error counter: {log_err}")
         return _status_with_error(0xC000, "Cannot understand (unparseable data set)")
         
     except Exception as e:
-        logger.error(f"C-STORE failed: {str(e)}")
-        service._log_transaction(
-            'C-STORE',
-            'FAILURE',
-            event,
-            error_message=str(e)
+        logger.error(
+            f"C-STORE failed: {str(e)} — {calling_ae} ({remote_ip})",
+            exc_info=True,
         )
-        # Update error count asynchronously to avoid blocking
+        # The failure-recording path must not itself blow up: if the
+        # transaction log is unavailable we still owe the peer a response.
+        try:
+            service._log_transaction(
+                'C-STORE',
+                'FAILURE',
+                event,
+                error_message=str(e)
+            )
+        except Exception as log_err:  # noqa: BLE001 - log-and-continue by design
+            logger.error(f"C-STORE: could not record FAILURE transaction: {log_err}")
+        # Update error count asynchronously to avoid blocking (the error
+        # counter is best-effort — a broker failure must not crash the
+        # failure path itself, F13).
         from ..tasks import update_service_status_async
-        update_service_status_async.delay({'total_errors': 1})
+        try:
+            update_service_status_async.delay({'total_errors': 1})
+        except Exception as log_err:  # noqa: BLE001 - best-effort counter
+            logger.error(f"C-STORE: could not update error counter: {log_err}")
         # Anything reaching here is an infrastructure/storage failure (the
         # storage error paths return earlier), not a data problem.
         return _status_with_error(0xA701, "Unable to perform operation (internal error)")
@@ -341,15 +364,10 @@ def handle_c_store(service, event):
 def _validate_dicom_dataset(ds):
     """
     Validate DICOM dataset has required tags.
+    Returns the list of missing required tag names (empty list = valid).
     """
     required_tags = ['PatientID', 'StudyInstanceUID', 'SeriesInstanceUID', 'SOPInstanceUID']
-    
-    for tag in required_tags:
-        if not hasattr(ds, tag):
-            logger.warning(f"DICOM validation failed: Missing required tag {tag}")
-            return False
-    
-    return True
+    return [tag for tag in required_tags if not hasattr(ds, tag)]
 
 
 def _get_storage_path(service, ds, fresh_config=None):
@@ -923,9 +941,10 @@ def _process_cstore_file_to_database(file_path, ds, ae_title=None):
         }
         
     except Exception as e:
-        logger.error(f"[C-STORE] Error in immediate processing: {str(e)}")
-        import traceback
-        traceback.print_exc()
+        logger.error(
+            f"[C-STORE] Error in immediate processing (AE '{ae_title}'): {str(e)}",
+            exc_info=True,
+        )
         return {"status": "error", "message": str(e)}
 
 

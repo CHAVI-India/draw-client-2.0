@@ -190,15 +190,23 @@ def handle_c_move(service, event):
         logger.info(f"C-MOVE completed: {success_count} success, {failure_count} failures")
         
     except Exception as e:
-        logger.error(f"C-MOVE failed: {str(e)}")
-        service._log_transaction(
-            'C-MOVE',
-            'FAILURE',
-            event,
-            error_message=str(e)
+        logger.error(
+            f"C-MOVE failed: {str(e)} — {calling_ae} ({remote_ip})",
+            exc_info=True,
         )
-        service.service_status.total_errors += 1
-        service.service_status.save()
+        # Failure-recording must not itself blow up (the peer still owes
+        # a final status response).
+        try:
+            service._log_transaction(
+                'C-MOVE',
+                'FAILURE',
+                event,
+                error_message=str(e)
+            )
+            service.service_status.total_errors += 1
+            service.service_status.save()
+        except Exception as log_err:  # noqa: BLE001 - log-and-continue by design
+            logger.error(f"C-MOVE: could not record FAILURE state: {log_err}")
         # A failure at this point means a sub-operation that was declared but
         # not transferred; pynetdicom counts it in the final response.
         yield (0xC511, None)  # Error: handler exception

@@ -147,15 +147,23 @@ def handle_c_get(service, event):
         yield (0x0000, None)
         
     except Exception as e:
-        logger.error(f"C-GET failed: {str(e)}")
-        service._log_transaction(
-            'C-GET',
-            'FAILURE',
-            event,
-            error_message=str(e)
+        logger.error(
+            f"C-GET failed: {str(e)} — {calling_ae} ({remote_ip})",
+            exc_info=True,
         )
-        service.service_status.total_errors += 1
-        service.service_status.save()
+        # Failure-recording must not itself blow up (the peer still owes
+        # a final status response).
+        try:
+            service._log_transaction(
+                'C-GET',
+                'FAILURE',
+                event,
+                error_message=str(e)
+            )
+            service.service_status.total_errors += 1
+            service.service_status.save()
+        except Exception as log_err:  # noqa: BLE001 - log-and-continue by design
+            logger.error(f"C-GET: could not record FAILURE state: {log_err}")
         yield (0xC000, None)  # Error: Cannot understand
 
 

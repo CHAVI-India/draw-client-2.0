@@ -744,9 +744,16 @@ class DicomSCPService:
             )
     
     def _handle_association_aborted(self, event):
-        """Handle association aborted event."""
+        """Handle association aborted event.
+
+        Note: pynetdicom 3.0.4 does not expose the A-ABORT reason code to
+        event handlers (the PDU is parsed and discarded), so the log line
+        cannot say *why* the peer aborted — cross-check the peer's log and
+        firewall/timeout configuration when an abort has no local cause.
+        """
         calling_ae = event.assoc.requestor.ae_title
-        logger.warning(f"Association aborted from {calling_ae}")
+        remote_ip = event.assoc.requestor.address
+        logger.warning(f"Association aborted from {calling_ae} ({remote_ip})")
         
         self._log_transaction(
             'ASSOCIATION',
