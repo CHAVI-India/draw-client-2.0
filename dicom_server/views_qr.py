@@ -226,18 +226,53 @@ def query_interface(request):
 
 @login_required
 def query_results(request, query_id):
-    """Display query results."""
+    """Display query results, with search/filter scoped to this query."""
     query = get_object_or_404(DicomQuery, query_id=query_id)
     results = query.results.all()
-    # Pagination
+
+    # ---- Search / filter (search one or many of this query's results) ----
+    get = request.GET
+    q = (get.get('q') or '').strip()
+    modality = (get.get('modality') or '').strip()
+    date_from = (get.get('date_from') or '').strip()
+    date_to = (get.get('date_to') or '').strip()
+    if q:
+        from django.db.models import Q
+        results = results.filter(
+            Q(patient_name__icontains=q)
+            | Q(patient_id__icontains=q)
+            | Q(study_description__icontains=q)
+            | Q(series_description__icontains=q)
+            | Q(modality__icontains=q)
+        )
+    if modality:
+        results = results.filter(modality=modality)
+    for param, lookup in ((date_from, 'study_date__gte'), (date_to, 'study_date__lte')):
+        if param:
+            from django.utils.dateparse import parse_date
+            d = parse_date(param)
+            if d:
+                results = results.filter(**{lookup: d})
+
+    # Pagination (filter params are preserved in the page links)
     from django.core.paginator import Paginator
     paginator = Paginator(results, 50)  # Show 50 results per page
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
-    
+
+    params = get.copy()
+    params.pop('page', None)
+
     context = {
         'query': query,
         'results': page_obj,
+        'filters': {'q': q, 'modality': modality,
+                    'date_from': date_from, 'date_to': date_to},
+        'modality_choices': list(dict.fromkeys(
+            m for m in query.results.values_list('modality', flat=True).distinct()
+            if m
+        )),
+        'preserve_query': params.urlencode(),
         'page_title': f'Query Results - {query.remote_node.name}',
     }
     return render(request, 'dicom_server/qr/query_results.html', context)
@@ -395,6 +430,92 @@ def retrieve_series(request, result_id):
             'success': False,
             'message': 'An error occurred while queuing the retrieve operation'
         }, status=500)
+
+
+@login_required
+@require_http_methods(["POST"])
+def retrieve_bulk(request):
+    """Queue one retrieve job per selected result (bulk selection on the
+    query results page).
+
+    POST JSON: {"query_id": ..., "level": "study"|"series",
+                "result_ids": [id, ...]}
+    One DicomRetrieveJob per result (so each row keeps its own progress in
+    the Retrieve Jobs list); results that already have an open job, or that
+    lack a UID at the requested level, are skipped and counted.
+    """
+    try:
+        payload = json.loads(request.body)
+    except (ValueError, TypeError):
+        return JsonResponse({'success': False, 'message': 'Invalid JSON body'}, status=400)
+
+    level = payload.get('level')
+    if level not in ('study', 'series'):
+        return JsonResponse(
+            {'success': False, 'message': "'level' must be 'study' or 'series'"},
+            status=400)
+    ids = payload.get('result_ids') or []
+    if not isinstance(ids, list) or not ids:
+        return JsonResponse({'success': False, 'message': 'No results selected'}, status=400)
+    if len(ids) > 100:
+        return JsonResponse(
+            {'success': False, 'message': 'Select at most 100 results at once'},
+            status=400)
+
+    query = get_object_or_404(DicomQuery, query_id=payload.get('query_id'))
+    node = query.remote_node
+    if node.supports_c_move:
+        method = 'C-MOVE'
+    elif node.supports_c_get:
+        method = 'C-GET'
+    else:
+        return JsonResponse(
+            {'success': False,
+             'message': 'Remote node does not support retrieve operations'},
+            status=400)
+
+    results = list(query.results.filter(pk__in=ids).distinct())
+    jobs, skipped = [], 0
+    for r in results:
+        if level == 'study':
+            if not r.study_instance_uid:
+                skipped += 1
+                continue
+            series_uid = ''
+            retrieve_level = 'STUDY'
+        else:
+            if not r.series_instance_uid:
+                skipped += 1
+                continue
+            series_uid = r.series_instance_uid
+            retrieve_level = 'SERIES'
+        # Never queue a second job while one is still open for this result
+        if DicomRetrieveJob.objects.filter(
+                query_result=r, status__in=['pending', 'in_progress']).exists():
+            skipped += 1
+            continue
+        jobs.append(DicomRetrieveJob.objects.create(
+            job_id=uuid.uuid4(),
+            remote_node=node,
+            retrieve_method=method,
+            retrieve_level=retrieve_level,
+            study_instance_uid=r.study_instance_uid,
+            series_instance_uid=series_uid,
+            query_result=r,
+            initiated_by=request.user,
+            status='pending',
+        ))
+
+    logger.info(
+        f"Bulk retrieve: queued {len(jobs)} {method} job(s) for query "
+        f"{query.query_id} ({level} level, {skipped} skipped)"
+    )
+    return JsonResponse({
+        'success': True,
+        'job_ids': [str(j.job_id) for j in jobs],
+        'queued': len(jobs),
+        'skipped': skipped,
+    })
 
 
 @login_required

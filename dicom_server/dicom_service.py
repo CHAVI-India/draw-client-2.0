@@ -330,6 +330,19 @@ def _run_retrieve(row, worker_id):
             job=row,
         )
 
+    # Mark the originating query result as retrieved once the job reaches a
+    # terminal success state (the query-results page badges + bulk-select
+    # dedup rely on this flag; it was previously never set).
+    try:
+        from django.utils import timezone
+        from .models import DicomQueryResult
+        row.refresh_from_db()
+        if row.status in ('completed', 'partial') and row.query_result_id:
+            DicomQueryResult.objects.filter(pk=row.query_result_id).update(
+                retrieved=True, retrieved_at=timezone.now())
+    except Exception:  # noqa: BLE001 - badge is best-effort
+        logger.exception("Could not mark query result retrieved (job %s)", row.pk)
+
 
 def _run_push(row, worker_id):
     from dicom_server import cstore_push_service

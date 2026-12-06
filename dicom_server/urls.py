@@ -35,6 +35,7 @@ urlpatterns = [
     # Retrieve Operations
     path('qr/retrieve/study/<int:result_id>/', views_qr.retrieve_study, name='retrieve_study'),
     path('qr/retrieve/series/<int:result_id>/', views_qr.retrieve_series, name='retrieve_series'),
+    path('qr/retrieve/bulk/', views_qr.retrieve_bulk, name='retrieve_bulk'),
     path('qr/retrieve/jobs/', views_qr.retrieve_jobs, name='retrieve_jobs'),
     path('qr/retrieve/jobs/<uuid:job_id>/status/', views_qr.retrieve_job_status, name='retrieve_job_status'),
     
