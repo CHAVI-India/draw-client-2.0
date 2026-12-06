@@ -23,8 +23,10 @@ Dashboard**:
 
 - **Service Status** — the service's **AE Title** (e.g. `DRAW_SCP`), the
   **Network** endpoint (e.g. `0.0.0.0:11112`), **Uptime**, and **Active
-  Connections**. Use **Start Service** (or Stop/Restart) to control the
-  service.
+  Connections**. The DICOM service runs as a **separate process** (not inside
+  the web app) and is supervised by your deployment (Docker Compose or
+  systemd) — there are no start/stop buttons in the UI; the configuration
+  page (below) is what controls it.
 - Summary cards — **Total Connections**, **Files Received** (average size),
   **Storage Used** (against the configured limit), **Total Errors**.
 - **Transaction Statistics (Last 24 Hours)** — Total / Success / Failed /
@@ -50,20 +52,22 @@ The settings, top to bottom:
 
 | Section | Key settings |
 |---|---|
-| **Service Status** | **Auto-start Service** — start the DICOM service when the app starts |
 | **Network Configuration** | **AE Title** (max 16 chars, uppercase alphanumeric), **Host**, **Port** (default 11112), **Max Associations**, **Max PDU Size**, **Network / ACSE / DIMSE Timeout** (seconds) |
-| **Storage Configuration** | **Storage Structure** (e.g. *Series UID — Organized by Patient/Study/Series hierarchy*), **File Naming Convention**, **Max Storage Size (GB)**, **Storage Retention Days**, **Enable Storage Cleanup** |
-| **Security & Access Control** | **Require Calling AE Validation** (only allowed AE titles can connect), **Require IP Validation** + **Allowed IP Addresses** (comma-separated IPs/CIDR ranges) |
+| **Storage Configuration** | **Storage Structure** (e.g. *Series UID — Organized by Patient/Study/Series hierarchy*), **File Naming Convention**, **Max Storage Size (GB)** (informational quota only — never rejects incoming files), **Storage Retention Days**, **Enable Storage Cleanup** (enables the manual/retention cleanup utilities; no automatic on-limit enforcement) |
+| **Security & Access Control** | **Require Calling AE Validation** (only allowed AE titles can connect), **Strict Called AE Checking (PS3.8 §9.1)** — reject the association itself when the peer's called AE Title doesn't exactly match this server's AE Title (off by default, lenient for connection reuse and senders with a stale/blank called AE) |
 | **DIMSE Services** | which services are enabled: **C-ECHO**, **C-STORE**, **C-FIND**, **C-MOVE**, **C-GET** |
 | **Query/Retrieve Configuration** | **Max Query Results** for C-FIND |
 | **Storage SOP Classes** | which DICOM image classes are accepted (CT, MR, RT Structure Set, RT Plan, RT Dose, Secondary Capture) |
 | **Logging & Monitoring** | **Logging Level**, **Log Connection Attempts**, **Log Received Files**, **Enable Performance Metrics** |
 | **Validation Settings** | **Validate DICOM on Receive**, **Reject Invalid DICOM** |
 
-Save with **Save Configuration**. After saving, restart the DICOM service for
-network and protocol settings (AE Title, Host/Port, DIMSE services, SOP
-classes, timeouts) to take effect — for example `docker compose restart
-dicom-scp` in Docker or `systemctl restart dicom-service` under systemd.
+Save with **Save Configuration**. The running service picks up changes
+**automatically — no manual restart is needed**: it re-reads its config
+continuously, restarts its own listener when the AE Title/Host/Port change,
+and applies the rest (DIMSE services, SOP classes, allowed AE titles,
+timeouts, max query results) live. To *stop* the listener, switch
+**service_enabled** off in the config; the poller keeps running and re-enabling
+it brings the listener back up.
 
 > **Note:** the storage *folder* is set from System Configuration, not here —
 > see [System configuration](/help/how-to/system-configuration/).
@@ -90,17 +94,21 @@ is on).
 
 ## Troubleshooting
 
-**Q: **Start Service** fails or the service drops.**
-A: Check that the port is free (the endpoint is shown in Service Status) and
-  review the [Log Console](/help/how-to/view-logs/). On a fresh install,
-  **Auto-start Service** is off — enable it if you want the service to come
-  up with the app.
+**Q: The service is down or drops.**
+A: The DICOM service is a separate process supervised by your deployment —
+check it with `docker compose ps` / `systemctl status` (restart it there if
+needed) and review the [Log Console](/help/how-to/view-logs/). Confirm the
+port shown in Service Status is free, and that **service_enabled** is on in
+the config — on a fresh install the listener stays stopped until you enable
+it.
 
 **Q: A modality can't associate.**
-A: In order: (1) calling AE title allowed (Remote Nodes), (2) IP allowed if
-  **Require IP Validation** is on, (3) port reachable, (4) after changing any
-  network/protocol setting, the service was restarted — then check the DICOM
-  server log for the association rejection reason.
+A: In order: (1) calling AE title allowed (Remote Nodes), (2) port reachable, (3)
+  after changing any network/protocol setting, the service was restarted — then
+  check the DICOM server log for the association rejection reason. If the peer
+  sends a stale or blank *called* AE Title and you've enabled **Strict Called
+  AE Checking**, associations will be rejected by design — disable that option
+  for such senders.
 
 **Q: **Total Errors** is climbing.**
 A: Open **Recent Transactions → View All** to see which transactions failed

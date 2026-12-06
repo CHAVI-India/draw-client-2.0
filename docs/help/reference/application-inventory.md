@@ -1,7 +1,7 @@
 ---
 title: Application inventory
 summary: Every area of the DRAW client, what it does, and which roles can see it.
-updated: '2026-11-30'
+updated: '2026-12-06'
 status: current
 audience: all
 ------
@@ -20,7 +20,7 @@ or **Offline**.
 |---|---|---|
 | **Patient Processing** | Series Processing Status, Manual Processing, Patients | Users with *view DICOM series* (clinical roles) |
 | **Segmentation Configuration** | Templates, Rule Groups, Pipelines, Jobs, RTStructs, Comparisons, RT Structure Ratings | Logged-in users; *Templates* needs *view autosegmentation template*, *Rule Groups* needs *view rule set* (physics/admin roles) |
-| **Configuration** | Statistics, Configuration (System), DICOM Configuration, Logs | Statistics/Configuration/DICOM: logged-in users (System Configuration needs *view system configuration*); *Logs* is **staff-only** |
+| **Configuration** | Statistics, Configuration (System), DICOM Configuration, System Check, Logs | Statistics/DICOM/System Check: logged-in users (System Configuration needs *view system configuration*); *Logs* is **staff-only** |
 | **Help** | the in-app help center | everyone, including before login |
 | **Account** menu | User Account, Admin, Log out | *Admin* is staff-only; anonymous users see **Log in** / **Sign up** |
 
@@ -68,8 +68,8 @@ The day-to-day clinical workflow.
   [Browse and export spatial overlap metrics](/help/how-to/browse-export-metrics/)
 
 ### DICOM server (`dicom_server`)
-- **DICOM Configuration** (dashboard) — start/stop the SCP service, storage
-  and transaction health, quick actions.
+- **DICOM Configuration** (dashboard) — the standalone SCP service's storage
+  and transaction health, configured remote nodes, and quick actions.
   → [Configure the DICOM server](/help/how-to/configure-dicom-server/)
 - **Remote DICOM Nodes** — remote PACS/modality connections (AE titles,
   capabilities, test connection).
@@ -81,6 +81,10 @@ The day-to-day clinical workflow.
   → [Statistics dashboard](/help/how-to/statistics-dashboard/)
 - **Configuration** — API connection, tokens, DICOM datastore folder,
   processing filters. → [System configuration](/help/how-to/system-configuration/)
+- **System Check** — one-page health check of tasks (beat schedule, last
+  runs of the export/import chains), services (worker, beat, DICOM SCP,
+  broker, database, DRAW API) and configuration.
+  → [Run the system check](/help/how-to/system-check/)
 - **Logs** — live log console (staff). → [View the Log
   Console](/help/how-to/view-logs/)
 - **Home** — landing page with quick actions and the pipeline overview.

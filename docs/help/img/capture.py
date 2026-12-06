@@ -32,6 +32,10 @@ RBS_JOB_UUID = "28a11bcd-72f6-48fc-bd74-c4972e4b661b"
 COMPARISON_ID = "1"
 REMOTE_NODE_ID = "1"
 SAMPLE_PATIENT_SEARCH = "DAS"
+# Completed C-FIND (node 7, C-MOVE-capable) with a mix of retrieved /
+# not-yet-retrieved results — used for the query-results screenshot (filter
+# bar, bulk selection, Retrieved badges).
+QUERY_RESULTS_ID = "af364fac-402f-4ee4-a5d6-229210f70569"
 
 SAMPLE_ECLIPSE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <StructureTemplate ID="DocSample">
@@ -274,6 +278,25 @@ def capture_qr(pg, base, out):
     shot(pg, out, "qr-cstore-push.png", full=True)
 
 
+def capture_query_results(pg, base, out):
+    """Query-results page: search/filter bar, bulk selection, Retrieved badges."""
+    pg.goto(base + f"/dicom-server/qr/query/{QUERY_RESULTS_ID}/results/")
+    pg.wait_for_timeout(1200)
+    # Select two not-yet-retrieved results so the bulk bar shows "N selected"
+    # and the Retrieve-selected buttons are enabled.
+    boxes = pg.locator(".result-select:not(:disabled)")
+    for i in range(min(2, boxes.count())):
+        boxes.nth(i).check()
+        pg.wait_for_timeout(250)
+    shot(pg, out, "qr-query-results.png", full=True)
+
+
+def capture_system_check(pg, base, out):
+    """The System Check page (server-side probes run during the request)."""
+    pg.goto(base + "/system-check/")
+    shot(pg, out, "system-check.png", full=True, settle=1.5)
+
+
 def capture_misc(pg, base, out):
     pg.goto(base + "/dicom/statistics/")
     shot(pg, out, "stats-dashboard.png", full=True)
@@ -298,6 +321,8 @@ CAPTURES = {
     "ratings": capture_ratings,
     "dicom-server": capture_dicom_server,
     "qr": capture_qr,
+    "query-results": capture_query_results,
+    "system-check": capture_system_check,
     "misc": capture_misc,
 }
 

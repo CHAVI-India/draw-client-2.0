@@ -38,6 +38,17 @@ Images used by the in-app Help Center (`/help/`).
 - `viewer-*` and `ratings-standalone-form`: the captured series carries a sample
   rating ("Documentation Assessor", overall 8/10) so the rating UI is visible.
 
+**Live (non-fixture) captures, re-captured 2026-12-06:**
+
+- `qr-query-results.png`: a real completed C-FIND against the dev Orthanc node
+  (query `af364fac-402f-4ee4-a5d6-229210f70569`, study level) — shows the
+  search/filter bar, bulk selection (2 of 3 retrievable results selected), and
+  two **Retrieved** badges. Patient names are real dev-environment data.
+- `system-check.png`: the live System Check page (real task/service state).
+- `dicom-server-dashboard.png` / `dicom-server-config.png` /
+  `dicom-server-ae-titles.png`: re-captured after the standalone-process
+  cutover (no Start/Stop buttons, no Auto-start or Transfer-Syntax sections).
+
 **Patient data:** screenshots may show real dev-environment patient names/IDs
 (e.g. `DAS^PRAMOD KUMAR`). Mask identifiers before publishing externally.
 
@@ -68,6 +79,7 @@ Images used by the in-app Help Center (`/help/`).
 | overlap-compare-step1..2 / overlap-comparison-detail / overlap-comparison-metrics / overlap-all-metrics | how-to/compare-structures, how-to/browse-export-metrics |
 | ratings-list / ratings-standalone-form / ratings-series-detail | how-to/rate-contour-quality, how-to/export-ratings |
 | dicom-server-dashboard / dicom-server-config / dicom-server-ae-titles | how-to/configure-dicom-server |
-| qr-nodes / qr-query / qr-retrieve-jobs / qr-cstore-push | how-to/query-remote-pacs |
+| qr-nodes / qr-query / qr-query-results / qr-retrieve-jobs / qr-cstore-push | how-to/query-remote-pacs |
+| system-check | how-to/system-check |
 | stats-dashboard / config-system / logs-console | how-to/statistics-dashboard, how-to/system-configuration, how-to/view-logs |
 | account-login / navbar-help | tutorials/*, reference/application-inventory |
