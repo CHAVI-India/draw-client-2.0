@@ -2,6 +2,12 @@
 
 This is a guide on how to install the Draw Client 2.0 using Docker.
 
+For the full step-by-step walkthrough (environment variables, volumes,
+`extra_hosts` for C-MOVE, ports, startup and verification), see
+**[INSTALL_GUIDE.md](INSTALL_GUIDE.md)** — the same content is available in
+the in-app Help Center as *Docker setup and configuration*.
+
+
 Copy the contents of the folder and rename the files as follows:
 
 - .example.env to .env
