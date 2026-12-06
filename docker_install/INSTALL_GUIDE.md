@@ -21,6 +21,8 @@ the Help Center (`/help/how-to/docker-setup-and-configuration/`).
 Prerequisites: a host with Docker and the Docker Compose plugin, and a folder
 where DICOM files will be stored (a local folder or a network share).
 
+![Docker Compose stack architecture](docker-architecture.svg)
+
 ## Step 1 — Place the files
 
 Copy the contents of this `docker_install/` folder to your deployment

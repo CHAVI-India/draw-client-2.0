@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="560" viewBox="0 0 980 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#556070"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="980" height="560" fill="#ffffff"/>
+  <text x="20" y="24" font-size="15" font-weight="bold" fill="#22303f">Draw Client 2.0 — Docker Compose stack</text>
+
+  <!-- ================= arrows ================= -->
+  <!-- browser -> nginx -->
+  <line x1="145" y1="72" x2="145" y2="138" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="152" y="105" font-size="10" fill="#556070">HTTP :8002</text>
+  <!-- nginx -> django-web -->
+  <line x1="145" y1="182" x2="145" y2="248" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="152" y="216" font-size="10" fill="#556070">proxy → :8000</text>
+  <!-- modality -> dicom-scp -->
+  <line x1="840" y1="72" x2="840" y2="138" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="848" y="105" font-size="10" fill="#556070">DICOM :11112</text>
+  <!-- django-web -> db -->
+  <line x1="240" y1="271" x2="288" y2="271" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="248" y="266" font-size="10" fill="#556070">SQL</text>
+  <!-- django-web -> rabbitmq (queue jobs) -->
+  <polyline points="200,292 200,375 700,375 700,294" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="400" y="370" font-size="10" fill="#556070">queues Celery jobs</text>
+  <!-- celery -> db -->
+  <line x1="320" y1="310" x2="320" y2="294" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="326" y="305" font-size="10" fill="#556070">SQL</text>
+  <!-- celery -> rabbitmq (consume) -->
+  <polyline points="380,352 380,390 720,390 720,294" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="520" y="402" font-size="10" fill="#556070">consume jobs</text>
+  <!-- celery-beat -> rabbitmq -->
+  <polyline points="560,310 560,300 760,300 760,294" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="636" y="296" font-size="10" fill="#556070">schedules</text>
+  <!-- migrate -> db (dashed) -->
+  <line x1="365" y1="182" x2="365" y2="248" stroke="#8a94a3" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <!-- dicom-scp -> db -->
+  <polyline points="760,182 760,218 420,218 420,248" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="575" y="213" font-size="10" fill="#556070">SQL</text>
+  <!-- dicom-scp -> memcached -->
+  <polyline points="810,182 810,232 600,232 600,248" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="628" y="227" font-size="10" fill="#556070">cache (AE validation)</text>
+  <!-- dicom-scp -> rabbitmq -->
+  <polyline points="860,182 860,242 770,242 770,248" fill="none" stroke="#556070" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+  <!-- ================= boxes ================= -->
+  <!-- external -->
+  <rect x="50" y="30" width="190" height="42" rx="8" fill="#eef3fb" stroke="#7d93bd" stroke-width="1.4"/>
+  <text x="145" y="56" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">Browser (Web UI)</text>
+  <rect x="745" y="30" width="190" height="42" rx="8" fill="#eef3fb" stroke="#7d93bd" stroke-width="1.4"/>
+  <text x="840" y="56" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">Modality / Remote PACS</text>
+
+  <!-- row 2 -->
+  <rect x="55" y="140" width="180" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="145" y="157" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">frontend-proxy</text>
+  <text x="145" y="172" font-size="10" fill="#556070" text-anchor="middle">nginx :80 (host 8002)</text>
+
+  <rect x="290" y="140" width="150" height="42" rx="8" fill="#fbf7ee" stroke="#8a94a3" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="365" y="157" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">migrate (one-shot)</text>
+  <text x="365" y="172" font-size="10" fill="#556070" text-anchor="middle">collectstatic + migrate + superuser</text>
+
+  <rect x="745" y="140" width="190" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="840" y="157" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">dicom-scp :11112</text>
+  <text x="840" y="172" font-size="10" fill="#556070" text-anchor="middle">C-STORE · C-ECHO · C-FIND · C-MOVE · C-GET</text>
+
+  <!-- row 3 -->
+  <rect x="50" y="250" width="190" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="145" y="267" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">django-web :8000</text>
+  <text x="145" y="282" font-size="10" fill="#556070" text-anchor="middle">Django app + REST API</text>
+
+  <rect x="290" y="250" width="150" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="365" y="267" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">db (Postgres 17)</text>
+  <text x="365" y="282" font-size="10" fill="#556070" text-anchor="middle">:5432 (host 5433)</text>
+
+  <rect x="490" y="250" width="140" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="560" y="267" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">memcached</text>
+  <text x="560" y="282" font-size="10" fill="#556070" text-anchor="middle">:11211 (host 11212)</text>
+
+  <rect x="640" y="250" width="160" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="720" y="267" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">rabbitmq</text>
+  <text x="720" y="282" font-size="10" fill="#556070" text-anchor="middle">:5672 (host 5675)</text>
+
+  <rect x="290" y="310" width="150" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="365" y="327" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">celery</text>
+  <text x="365" y="342" font-size="10" fill="#556070" text-anchor="middle">pipeline workers</text>
+
+  <rect x="490" y="310" width="140" height="42" rx="8" fill="#ffffff" stroke="#3c4c63" stroke-width="1.4"/>
+  <text x="560" y="327" font-size="12" font-weight="bold" fill="#22303f" text-anchor="middle">celery-beat</text>
+  <text x="560" y="342" font-size="10" fill="#556070" text-anchor="middle">scheduler</text>
+
+  <!-- volumes -->
+  <rect x="50" y="430" width="270" height="52" rx="8" fill="#f7f4ec" stroke="#a08c5b" stroke-width="1.2"/>
+  <text x="185" y="452" font-size="11" font-weight="bold" fill="#22303f" text-anchor="middle">postgres_data (named volume)</text>
+  <text x="185" y="468" font-size="10" fill="#556070" text-anchor="middle">Postgres data directory → db</text>
+
+  <rect x="350" y="430" width="270" height="52" rx="8" fill="#f7f4ec" stroke="#a08c5b" stroke-width="1.2"/>
+  <text x="485" y="452" font-size="11" font-weight="bold" fill="#22303f" text-anchor="middle">app_data (named volume)</text>
+  <text x="485" y="468" font-size="10" fill="#556070" text-anchor="middle">application code → django-web · celery · celery-beat · dicom-scp</text>
+
+  <rect x="650" y="430" width="290" height="52" rx="8" fill="#f7f4ec" stroke="#a08c5b" stroke-width="1.2"/>
+  <text x="795" y="452" font-size="11" font-weight="bold" fill="#22303f" text-anchor="middle">dicomdata (bind or CIFS)</text>
+  <text x="795" y="468" font-size="10" fill="#556070" text-anchor="middle">/app/datastore — DICOM files (local folder or network share)</text>
+
+  <!-- legend -->
+  <text x="20" y="516" font-size="10.5" fill="#556070">Containers address each other by service name (db, memcached, rabbitmq, django-web). Dashed box = one-shot migrator: it runs collectstatic, DB migrations and</text>
+  <text x="20" y="532" font-size="10.5" fill="#556070">superuser creation, then exits; django-web, celery, celery-beat and dicom-scp wait for it (depends_on: service_completed_successfully) before starting.</text>
+</svg>

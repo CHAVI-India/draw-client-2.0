@@ -28,6 +28,17 @@ cp example.docker-compose.yml  docker-compose.yml
 cp example.nginx.conf          nginx.conf
 ```
 
+## Architecture
+
+![Docker Compose stack architecture](img/docker-architecture.svg)
+
+The eight long-running services (plus the one-shot `migrate` container) and
+their key relationships: the browser reaches the app through nginx
+(`frontend-proxy`), modalities and remote PACS reach the DICOM service on
+port 11112, and all application containers address `db`, `memcached` and
+`rabbitmq` by service name. The three storage volumes at the bottom are
+configured in Steps 2–3 below.
+
 ## Step 2 — Set the key environment variables (.env)
 
 These **must** be changed for a production install:
