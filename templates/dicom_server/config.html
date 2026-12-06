@@ -36,21 +36,16 @@
     <form method="post" class="space-y-6">
         {% csrf_token %}
         
-        <!-- Service Status -->
+        <!-- Service note: standalone process (no in-UI start/stop) -->
         <div class="bg-white rounded-lg shadow-md p-6">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">Service Status</h2>
-            <p class="text-sm text-gray-600 mb-4">
-                <strong>Note:</strong> Use the Start/Stop/Restart buttons on the dashboard to control the DICOM service.
+            <h2 class="text-xl font-semibold text-gray-900 mb-4">DICOM Service</h2>
+            <p class="text-sm text-gray-600">
+                The DICOM service runs as a <strong>separate process</strong> (not inside this web app)
+                and is supervised by your deployment (Docker Compose or systemd).
+                Settings on this page configure that service — the running
+                service picks up changes automatically (e.g. which DIMSE
+                operations are enabled, the listen port, allowed AE titles).
             </p>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                    <label class="flex items-center space-x-3 cursor-pointer">
-                        {{ form.auto_start }}
-                        <span class="text-sm font-medium text-gray-700">Auto-start Service</span>
-                    </label>
-                    <p class="text-xs text-gray-500 mt-1 ml-6">{{ form.auto_start.help_text }}</p>
-                </div>
-            </div>
         </div>
 
         <!-- Network Configuration -->

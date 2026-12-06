@@ -37,7 +37,9 @@ class DicomServerConfig(models.Model):
     )
     auto_start = models.BooleanField(
         default=False,
-        help_text="Automatically start the DICOM service when the Django application starts."
+        help_text="DEPRECATED (no effect): the DICOM service is a standalone "
+                  "process, so nothing auto-starts inside the web app. "
+                  "Kept only for database compatibility."
     )
     
     # Network Configuration
