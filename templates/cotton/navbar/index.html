@@ -89,6 +89,9 @@
                             {% if user.is_authenticated %}
                             <a href="{% url 'dicom_server:dashboard' %}" class="font-nav block px-4 py-2 text-sm text-gray-700 hover:bg-ink-50 hover:text-ink-900">DICOM Configuration</a>
                             {% endif %}
+                            {% if user.is_authenticated %}
+                            <a href="{% url 'system_check:system_check_page' %}" class="font-nav block px-4 py-2 text-sm text-gray-700 hover:bg-ink-50 hover:text-ink-900">System Check</a>
+                            {% endif %}
                             {% if user.is_staff %}
                             <a href="{% url 'log_console:console' %}" class="font-nav block px-4 py-2 text-sm text-gray-700 hover:bg-ink-50 hover:text-ink-900">Logs</a>
                             {% endif %}
@@ -205,6 +208,7 @@
                 <a href="{% url 'dicom_handler:system_configuration' %}" class="font-nav block text-slate-200 hover:text-white hover:bg-white/10 px-3 py-2 rounded-md text-base font-medium">Configuration</a>
                 {% endif %}
                 <a href="{% url 'dicom_server:dashboard' %}" class="font-nav block text-slate-200 hover:text-white hover:bg-white/10 px-3 py-2 rounded-md text-base font-medium">DICOM Configuration</a>
+                <a href="{% url 'system_check:system_check_page' %}" class="font-nav block text-slate-200 hover:text-white hover:bg-white/10 px-3 py-2 rounded-md text-base font-medium">System Check</a>
                 {% if user.is_staff %}
                 <a href="{% url 'log_console:console' %}" class="font-nav block text-slate-200 hover:text-white hover:bg-white/10 px-3 py-2 rounded-md text-base font-medium">Logs</a>
                 {% endif %}

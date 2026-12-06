@@ -80,6 +80,7 @@ INSTALLED_APPS = [
     'spatial_overlap',
     'rule_based_segmentation',
     'dicom_server',
+    'system_check',
     'help_center',
 ]
 
@@ -246,6 +247,11 @@ CELERY_TIMEZONE = 'Asia/Kolkata'
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 30 * 60
 CELERY_RESULT_BACKEND = 'django-db'
+# Store task_name/worker/traceback/args on TaskResult rows (result namespace
+# option "extended"). Without this, every row has task_name=NULL and the
+# System Check UI cannot attribute results to tasks. Requires a worker
+# restart; pre-existing rows are not backfilled.
+CELERY_RESULT_EXTENDED = True
 
 # Celery Beat Configuration
 CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'

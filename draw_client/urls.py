@@ -30,4 +30,5 @@ urlpatterns = [
     path('rule-based-segmentation/', include('rule_based_segmentation.urls')),
     path('logs/', include('log_console.urls')),
     path('help/', include('help_center.urls')),
+    path('system-check/', include('system_check.urls')),
 ]
