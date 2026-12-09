@@ -52,6 +52,7 @@ from dicom_server.models import (
     DicomPushJob,
     DicomQuery,
     DicomRetrieveJob,
+    DicomSelfTest,
     DicomServerConfig,
     DicomServiceStatus,
 )
@@ -97,28 +98,73 @@ class ScpListener:
 
     def start(self):
         """Start the listener and wait until the port accepts connections."""
-        ok = self.service.start()
-        if not ok:
+        if not self.service.start():
             return False
+        return self._probe_readiness()
 
+    def _probe_readiness(self):
+        """TCP-probe the port until it accepts connections (or timeout).
+
+        Returns True when ready (and records the config signature), False
+        otherwise — with a diagnostic log explaining which side of the
+        start/readiness boundary the failure is on.
+        """
         cfg = self._config()
         host = cfg.host if cfg and cfg.host not in ('0.0.0.0', '::') else '127.0.0.1'
         port = cfg.port if cfg else None
         if port is None:
+            logger.warning(
+                "No DicomServerConfig row available for the readiness probe — "
+                "falling back to listener-thread liveness only"
+            )
             return self.alive()
 
+        logger.info(
+            f"Probing DICOM SCP listener on {host}:{port} "
+            f"(up to {READY_TIMEOUT}s; note the probe targets {host}, not the "
+            f"configured bind address {cfg.host!r})"
+        )
         deadline = time.time() + READY_TIMEOUT
+        attempts = 0
+        last_error = None
         while time.time() < deadline:
+            attempts += 1
             try:
                 with socket.create_connection((host, port), timeout=2):
                     self.config_signature = self._signature(cfg)
                     logger.info(
                         f"DICOM SCP listener ready on {cfg.host}:{port} "
-                        f"(AE title: {cfg.ae_title})"
+                        f"(AE title: {cfg.ae_title}) after {attempts} probe(s)"
                     )
                     return True
-            except OSError:
+            except OSError as e:
+                last_error = e
                 time.sleep(0.25)
+
+        # Diagnose which side of the boundary failed. ConnectionRefused means
+        # nothing is listening on the probed address — look for a
+        # "DICOM SCP server error" bind failure (port in use, bad host).
+        # A timeout/other error means the listener may be bound on a different
+        # address family or interface than the one probed (e.g. an IPv6-only
+        # '::' bind probed over IPv4, or a specific-IP host unreachable from
+        # this process's own namespace).
+        if isinstance(last_error, ConnectionRefusedError):
+            hint = (
+                "connection refused — nothing is listening on the probed "
+                "address; check for a 'DICOM SCP server error' bind failure "
+                "(port in use, host not attached to an interface)"
+            )
+        else:
+            hint = (
+                f"last probe error {last_error!r} — the listener may be bound "
+                f"on a different address family/interface than probed "
+                f"(e.g. IPv6-only bind, or a specific-IP host unreachable "
+                f"from this process)"
+            )
+        logger.warning(
+            f"DICOM SCP listener not ready after {attempts} probe(s) on "
+            f"{host}:{port}: {hint}"
+        )
         return False
 
     def alive(self):
@@ -152,6 +198,11 @@ class ScpListener:
         """
         cfg = self._config()
         if cfg is None:
+            if self.alive():
+                logger.warning(
+                    "DicomServerConfig row is missing — the listener keeps "
+                    "running with its last known configuration"
+                )
             return
 
         self.enabled = cfg.service_enabled
@@ -168,13 +219,27 @@ class ScpListener:
 
         if self.alive() and signature != self.config_signature:
             logger.warning(
-                "SCP configuration changed (AE title/host/port) — restarting listener"
+                "SCP configuration changed (ae_title/host/port %s -> %s) — "
+                "restarting listener",
+                self.config_signature, signature,
             )
             self.service.restart()
-            if self.start():
+            # restart() starts the listener internally; only run the readiness
+            # probe (plus a full re-attempt if that internal start failed) —
+            # calling self.start() unconditionally would either log a spurious
+            # "already running" and raise a false-critical, or double-start.
+            if self.service.is_running:
+                ready = self._probe_readiness()
+            else:
+                ready = self.start()
+            if ready:
                 self.config_signature = signature
             else:
-                logger.critical("SCP listener failed to restart with new configuration")
+                logger.critical(
+                    "SCP listener failed to restart with new configuration "
+                    "(old=%s new=%s) — will retry on the next config sync",
+                    self.config_signature, signature,
+                )
         elif not self.alive():
             if self.config_signature is None:
                 # First sync (boot): a stopped listener is expected state,
@@ -196,11 +261,12 @@ class ScpListener:
 
 # Models the poller claims, in round-robin order (connection tests first —
 # they are short and keep the UI responsive; longest jobs last).
-JOB_MODELS = [DicomConnectionTest, DicomQuery, DicomRetrieveJob, DicomPushJob]
+JOB_MODELS = [DicomConnectionTest, DicomSelfTest, DicomQuery, DicomRetrieveJob, DicomPushJob]
 
 # Per-model ordering field for "oldest pending first".
 _MODEL_ORDER_FIELD = {
     DicomConnectionTest: 'created_at',
+    DicomSelfTest: 'created_at',
     DicomQuery: 'initiated_at',
     DicomRetrieveJob: 'initiated_at',
     DicomPushJob: 'initiated_at',
@@ -277,6 +343,18 @@ def recover_stale_claims():
         row.checked_at = timezone.now()
         row.save(update_fields=['status', 'message', 'checked_at'])
 
+    for row in DicomSelfTest.objects.filter(
+        status='in_progress', created_at__lt=cutoff
+    ):
+        # Re-queue: the local C-STORE self-test is idempotent (the synthetic
+        # study is quarantined from the export pipeline), so re-running it is
+        # safe after a transient worker/DB hiccup.
+        row.status = 'pending'
+        row.claimed_at = None
+        row.worker_id = ''
+        row.save(update_fields=['status', 'claimed_at', 'worker_id'])
+        logger.warning("Re-queued stale DicomSelfTest %s", row.pk)
+
 
 def _refresh_claim_loop(row, stop_event):
     """Heartbeat: refresh claimed_at while a job runs (liveness marker)."""
@@ -294,6 +372,54 @@ def _run_connection_test(row, worker_id):
     # hours of poller life; config may have changed since the last job).
     qr = DicomQueryRetrieveService(remote_node=row.node)
     qr.test_connection(row.node, node_test=row)
+
+
+def _run_self_test(row, worker_id):
+    """Run the local C-STORE self-test against the in-container SCP listener.
+
+    C-STOREs a tiny synthetic object to ``127.0.0.1:cfg.port`` (Called AE =
+    ``cfg.ae_title``), records the outcome on the job row, then best-effort
+    removes the synthetic study. If the service is disabled or the listener
+    is down, the association/C-STORE fails and the row is marked failed —
+    which is exactly the signal the System Check surfaces.
+    """
+    from dicom_server import liveness
+    from dicom_handler.models import SystemConfiguration
+
+    cfg = DicomServerConfig.objects.filter(pk=1).first()
+    if cfg is None:
+        row.status = 'failed'
+        row.error = "DicomServerConfig not found"
+        row.checked_at = timezone.now()
+        row.save(update_fields=['status', 'error', 'checked_at'])
+        return
+
+    try:
+        sc = SystemConfiguration.get_singleton()
+    except Exception:  # noqa: BLE001
+        sc = None
+    folder = getattr(sc, "folder_configuration", None) or None
+
+    result = liveness.run_cstore_self_test(
+        "127.0.0.1", cfg.port, cfg.ae_title,
+        timeout=getattr(cfg, "dimse_timeout", None) or 10,
+    )
+
+    if result["status"] == "ok":
+        liveness.cleanup_selftest_artifact(folder, getattr(cfg, "storage_structure", "series"))
+        row.status = 'success'
+        row.message = result["detail"] or ""
+        row.error = ""
+    else:
+        row.status = 'failed'
+        row.message = ""
+        row.error = result["error"] or "C-STORE self-test failed"
+    row.latency_ms = result["latency_ms"]
+    row.sop_instance_uid = result["sop_instance_uid"] or ""
+    row.checked_at = timezone.now()
+    row.save(update_fields=['status', 'message', 'error', 'latency_ms', 'sop_instance_uid', 'checked_at'])
+    logger.info("DICOM self-test %s %s: %s", row.pk, row.status, row.message or row.error)
+
 
 
 def _run_query(row, worker_id):
@@ -381,6 +507,8 @@ def _execute(row, worker_id):
     try:
         if isinstance(row, DicomConnectionTest):
             _run_connection_test(row, worker_id)
+        elif isinstance(row, DicomSelfTest):
+            _run_self_test(row, worker_id)
         elif isinstance(row, DicomQuery):
             _run_query(row, worker_id)
         elif isinstance(row, DicomRetrieveJob):
@@ -501,8 +629,11 @@ def main():
         ready = False
     if not ready:
         logger.critical(
-            "DICOM SCP listener failed to start (port in use or bad config). "
-            "Exiting non-zero so the supervisor restarts this process."
+            "DICOM SCP listener failed to start. Check the probe diagnostic "
+            "('DICOM SCP listener not ready after N probe(s)') and any "
+            "'DICOM SCP server error' bind failure (port in use, bad host) "
+            "for the cause. Exiting non-zero so the supervisor restarts this "
+            "process."
         )
         _shutdown_status()
         sys.exit(1)

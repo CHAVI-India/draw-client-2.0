@@ -268,7 +268,7 @@ def probe_chain_b():
 
 def probe_services():
     from dicom_handler.models import SystemConfiguration
-    from dicom_server.models import DicomServerConfig, DicomServiceStatus
+    from dicom_server.models import DicomServerConfig, DicomServiceStatus, DicomSelfTest
 
     now = timezone.now()
     items = []
@@ -372,10 +372,16 @@ def probe_services():
         st, _ = DicomServiceStatus.objects.get_or_create(pk=1)
         fresh = st.is_heartbeat_fresh
         if cfg.service_enabled and fresh:
+            if st.last_heartbeat_at:
+                hb_text = f"heartbeat {timesince(st.last_heartbeat_at, now)} ago"
+                hb_asof = st.last_heartbeat_at
+            else:
+                hb_text = "no heartbeat recorded yet"
+                hb_asof = None
             items.append(item("DICOM SCP service", OK,
                               f"Running (AE {cfg.ae_title} on port {cfg.port}); "
-                              f"heartbeat {timesince(st.last_heartbeat_at, now)} ago.",
-                              as_of=st.last_heartbeat_at))
+                              f"{hb_text}.",
+                              as_of=hb_asof))
         elif cfg.service_enabled and not fresh:
             last = st.last_heartbeat_at
             items.append(item("DICOM SCP service", FAIL,
@@ -390,6 +396,42 @@ def probe_services():
                               "Stopped (service disabled in configuration)."))
     except Exception as e:  # noqa: BLE001
         items.append(item("DICOM SCP service", UNKNOWN, f"Check failed: {e}"))
+
+    # DICOM SCP C-STORE self-test — the on-demand test that actually proves the
+    # service *stores* a study (the heartbeat above only proves the process is
+    # alive). Read-only here: it just displays the latest recorded result and
+    # never triggers a run (that is an explicit action on the DICOM page).
+    try:
+        st_selftest = DicomSelfTest.objects.order_by("-created_at").first()
+        if st_selftest is None:
+            items.append(item(
+                "DICOM SCP C-STORE self-test", UNKNOWN,
+                "No self-test run yet — trigger it on-demand from the DICOM "
+                "server page. It C-STOREs a tiny synthetic object to prove the "
+                "service stores a study.",
+            ))
+        elif st_selftest.status in ("pending", "in_progress"):
+            items.append(item(
+                "DICOM SCP C-STORE self-test", WARN,
+                f"Self-test currently {st_selftest.status} — not yet complete.",
+                as_of=st_selftest.checked_at or st_selftest.created_at,
+            ))
+        elif st_selftest.status == "success":
+            latency = f" in {st_selftest.latency_ms} ms" if st_selftest.latency_ms is not None else ""
+            items.append(item(
+                "DICOM SCP C-STORE self-test", OK,
+                f"Last C-STORE self-test succeeded{latency} — the service stores a study.",
+                as_of=st_selftest.checked_at,
+            ))
+        else:
+            items.append(item(
+                "DICOM SCP C-STORE self-test", FAIL,
+                f"Last self-test FAILED: {st_selftest.error or 'unknown'} — "
+                "the service may not be accepting C-STOREs.",
+                as_of=st_selftest.checked_at or st_selftest.created_at,
+            ))
+    except Exception as e:  # noqa: BLE001
+        items.append(item("DICOM SCP C-STORE self-test", UNKNOWN, f"Check failed: {e}"))
 
     # DRAW API server (external)
     sc = SystemConfiguration.get_singleton()
@@ -432,7 +474,7 @@ def probe_services():
 def probe_dicom_server():
     from dicom_server.models import (DicomPushJob, DicomQuery, DicomRetrieveJob,
                                      DicomServerConfig, DicomServiceStatus,
-                                     RemoteDicomNode)
+                                     RemoteDicomNode, DicomConnectionTest)
 
     now = timezone.now()
     items = []
@@ -472,7 +514,25 @@ def probe_dicom_server():
                 detail.append("no incoming connections yet")
         if node.host:
             detail.append(f"outgoing {node.host}:{node.port or 104}")
-        items.append(item(f"Remote node: {node.name}", OK if detail else UNKNOWN,
+
+        # On-demand C-ECHO liveness (latest recorded connection test). Read-only:
+        # displays the most recent result; it never triggers a new test.
+        node_status = OK if detail else UNKNOWN
+        last_test = DicomConnectionTest.objects.filter(node=node).order_by("-created_at").first()
+        if last_test is not None:
+            if last_test.status == "success":
+                when = timesince(last_test.checked_at, now) if last_test.checked_at else ""
+                detail.append(f"C-ECHO last succeeded {when}".strip())
+            elif last_test.status in ("pending", "in_progress"):
+                detail.append(f"C-ECHO currently {last_test.status}")
+                node_status = WARN
+            else:
+                detail.append(f"C-ECHO last FAILED ({last_test.message or 'unknown'})")
+                node_status = WARN
+        elif node.host and node.outgoing_ae_title:
+            detail.append("no C-ECHO run yet")
+
+        items.append(item(f"Remote node: {node.name}", node_status,
                           ", ".join(detail) or "no connectivity configured",
                           as_of=node.last_incoming_connection if node.last_incoming_connection else None))
 

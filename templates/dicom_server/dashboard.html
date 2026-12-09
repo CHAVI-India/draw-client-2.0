@@ -12,11 +12,6 @@
             <p class="text-gray-600">Monitor and manage your DICOM SCP service</p>
         </div>
         <div class="flex items-center space-x-4">
-            <!-- Auto-refresh Toggle -->
-            <label class="flex items-center space-x-2 cursor-pointer">
-                <input type="checkbox" id="auto-refresh-toggle" class="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
-                <span class="text-sm text-gray-700">Auto-refresh</span>
-            </label>
             <a href="{% url 'dicom_server:config' %}" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center">
                 <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
@@ -65,14 +60,6 @@
             </div>
         </div>
 
-        <!-- Service is a standalone process: no in-UI start/stop (supervised
-             by Docker/systemd) -->
-        <div class="bg-gray-50 border border-gray-200 rounded-lg p-3">
-            <p class="text-xs text-gray-600">
-                Status only — the DICOM service is a standalone process; restart
-                it through your deployment (Docker Compose or systemd).
-            </p>
-        </div>
     </div>
 
     <!-- Statistics Grid -->
@@ -298,8 +285,8 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <div class="flex items-center justify-between mb-4">
             <h2 class="text-xl font-semibold text-gray-900">Remote DICOM Nodes</h2>
-            <a href="{% url 'dicom_server:remote_nodes_list' %}" class="text-blue-600 hover:text-blue-800 text-sm font-medium">
-                Manage →
+            <a href="{% url 'dicom_server:remote_nodes_list' %}" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition">
+                Manage all nodes
             </a>
         </div>
         
@@ -314,6 +301,7 @@
                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Capabilities</th>
                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Host:Port</th>
                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
                         </tr>
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
@@ -371,6 +359,16 @@
                                         </span>
                                     {% endif %}
                                 </td>
+                                <td class="px-4 py-3 text-sm">
+                                    <div class="flex items-center gap-2">
+                                        {% if node.supports_c_find %}
+                                        <a href="{% url 'dicom_server:query_interface' %}?remote_node={{ node.id }}"
+                                           class="px-2.5 py-1 bg-blue-50 text-blue-700 rounded hover:bg-blue-100 text-xs font-medium">Query</a>
+                                        {% endif %}
+                                        <a href="{% url 'dicom_server:remote_node_edit' node.id %}"
+                                           class="px-2.5 py-1 bg-gray-50 text-gray-700 rounded hover:bg-gray-100 text-xs font-medium">Edit</a>
+                                    </div>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -382,12 +380,8 @@
     </div>
 </div>
 
-<!-- Auto-refresh script -->
+<!-- Service status: one-time load of live stats (no periodic auto-refresh) -->
 <script>
-    let refreshInterval;
-    const REFRESH_INTERVAL = 30000; // 30 seconds
-    let storageDataLoaded = false;
-    
     function updateServiceStatus() {
         fetch('{% url "dicom_server:service_status_api" %}')
             .then(response => response.json())
@@ -400,61 +394,10 @@
                 document.getElementById('storage-used').textContent = data.storage_usage_gb;
                 document.getElementById('storage-percent').textContent = data.storage_usage_percent;
                 document.getElementById('total-errors').textContent = data.total_errors;
-                storageDataLoaded = true;
             })
             .catch(error => console.error('Error updating status:', error));
     }
-    
-    // Lazy load storage statistics on page load
-    document.addEventListener('DOMContentLoaded', function() {
-        updateServiceStatus();
-    });
-    
-    function startRefresh() {
-        if (!refreshInterval) {
-            refreshInterval = setInterval(updateServiceStatus, REFRESH_INTERVAL);
-        }
-    }
-    
-    function stopRefresh() {
-        if (refreshInterval) {
-            clearInterval(refreshInterval);
-            refreshInterval = null;
-        }
-    }
-    
-    // Handle auto-refresh toggle
-    const autoRefreshToggle = document.getElementById('auto-refresh-toggle');
-    
-    // Load saved preference from localStorage
-    const savedPreference = localStorage.getItem('autoRefreshEnabled');
-    if (savedPreference === 'true') {
-        autoRefreshToggle.checked = true;
-        if (!document.hidden) {
-            startRefresh();
-        }
-    }
-    
-    // Toggle auto-refresh on checkbox change
-    autoRefreshToggle.addEventListener('change', function() {
-        if (this.checked) {
-            localStorage.setItem('autoRefreshEnabled', 'true');
-            startRefresh();
-        } else {
-            localStorage.setItem('autoRefreshEnabled', 'false');
-            stopRefresh();
-        }
-    });
-    
-    // Pause updates when tab is not visible (only if auto-refresh is enabled)
-    document.addEventListener('visibilitychange', function() {
-        if (autoRefreshToggle.checked) {
-            if (document.hidden) {
-                stopRefresh();
-            } else {
-                startRefresh();
-            }
-        }
-    });
+
+    document.addEventListener('DOMContentLoaded', updateServiceStatus);
 </script>
 {% endblock %}

@@ -58,6 +58,28 @@ SUPPORTED_TRANSFER_SYNTAXES = (
     MPEG4HP41,
 )
 
+
+def heartbeat_fresh_seconds():
+    """How old a heartbeat may be before the service is considered down.
+
+    Tied to the heartbeat cadence so the two stay consistent: default is 3x
+    ``DICOM_HEARTBEAT_SECONDS`` (30s -> 90s), allowing a couple of missed
+    writes (DB blip, pause) while still detecting a stopped service quickly.
+    Set ``DICOM_HEARTBEAT_FRESH_SECONDS`` to override the window explicitly.
+    """
+    override = os.getenv('DICOM_HEARTBEAT_FRESH_SECONDS')
+    if override:
+        try:
+            return int(override)
+        except ValueError:
+            pass
+    try:
+        interval = int(os.getenv('DICOM_HEARTBEAT_SECONDS', '30'))
+    except ValueError:
+        interval = 30
+    return max(60, 3 * interval)
+
+
 class DicomServerConfig(models.Model):
     """
     Singleton model for DICOM SCP (Service Class Provider) configuration.
@@ -814,15 +836,22 @@ class DicomServiceStatus(models.Model):
     def is_heartbeat_fresh(self):
         """
         True if the standalone DICOM service has sent a liveness heartbeat
-        within the last 5 minutes. A running service that misses this window
+        within the freshness window. A running service that misses this window
         is considered stale (its process likely died without cleanup).
-        
+
+        The window is a small multiple of the heartbeat cadence (default 3x
+        ``DICOM_HEARTBEAT_SECONDS`` = 90s), NOT a fixed 5 minutes — with a
+        30s heartbeat, a stopped service must go stale quickly. See
+        :func:`heartbeat_fresh_seconds`.
+
         Before the standalone service existed there is no heartbeat field
         value, in which case the flag is True (no liveness data available).
         """
         if not self.last_heartbeat_at:
             return True
-        return (timezone.now() - self.last_heartbeat_at).total_seconds() <= 300
+        return (
+            timezone.now() - self.last_heartbeat_at
+        ).total_seconds() <= heartbeat_fresh_seconds()
     
     @property
     def uptime_formatted(self):
@@ -1812,3 +1841,74 @@ class DicomConnectionTest(models.Model):
     
     def __str__(self):
         return f"Connection Test {self.status}: {self.node.name}"
+
+
+class DicomSelfTest(models.Model):
+    """
+    On-demand local C-STORE self-test of the DICOM SCP listener.
+
+    Mirrors :class:`DicomConnectionTest` but with no remote node: a row is
+    created on demand by the web view, the DICOM service poller (in the SCP
+    container) claims it and C-STOREs a tiny synthetic object to
+    ``127.0.0.1:cfg.port``, then fills the result. The UI polls the row.
+
+    Unlike the heartbeat (process alive) this proves the service actually
+    *stores* a study. It never runs on a schedule — only when a row is
+    explicitly created.
+    """
+
+    SELFTEST_STATUSES = [
+        ('pending', 'Pending'),
+        ('in_progress', 'In Progress'),
+        ('success', 'Success'),
+        ('failed', 'Failed'),
+    ]
+
+    status = models.CharField(
+        max_length=20,
+        choices=SELFTEST_STATUSES,
+        default='pending',
+    )
+    message = models.TextField(
+        blank=True,
+        help_text="Result detail (e.g. association + C-STORE outcome on success)"
+    )
+    error = models.TextField(
+        blank=True,
+        help_text="Error detail on failure (association/C-STORE rejection, exception)"
+    )
+    latency_ms = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="End-to-end duration of the association + C-STORE in milliseconds"
+    )
+    sop_instance_uid = models.CharField(
+        max_length=64,
+        blank=True,
+        help_text="SOP Instance UID of the synthetic object that was stored"
+    )
+    checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    # Job claiming (the poller claims this row like any other job)
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the DICOM service worker claimed this test"
+    )
+    worker_id = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="Identifier of the worker that claimed this test (hostname + thread id)"
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = "DICOM Self-Test"
+        verbose_name_plural = "DICOM Self-Tests"
+        indexes = [
+            models.Index(fields=['status']),
+        ]
+
+    def __str__(self):
+        return f"Self-Test {self.status}"

@@ -57,18 +57,55 @@ app.autodiscover_tasks()
 app.autodiscover_tasks(['dicom_handler', 'dicom_server'])
 
 # Configure Celery Beat periodic tasks
+#
+# Single source of truth for all scheduled (beat) tasks. The project uses
+# django_celery_beat's DatabaseScheduler (CELERY_BEAT_SCHEDULER in settings),
+# which on every beat startup upserts each entry here into a PeriodicTask row
+# (ModelEntry.from_entry -> PeriodicTask.update_or_create). To add a new
+# periodic task, add an entry here — no migrations or admin steps needed.
+#
+# Note: 'options' uses 'expire_seconds' (django_celery_beat's key); a plain
+# 'expires' is silently ignored.
 app.conf.beat_schedule = {
+    # --- dicom_handler: DICOM pipelines ---
+    'dicom-export': {
+        'task': 'dicom_handler.run_chain_a_export_pipeline',
+        'schedule': crontab(minute='*/10'),  # every 10 minutes
+        'options': {'expire_seconds': 60 * 30},
+    },
+    'dicom-import': {
+        'task': 'dicom_handler.run_chain_b_pipeline',
+        'schedule': crontab(minute='*/3'),  # every 3 minutes
+        'options': {'expire_seconds': 60 * 30},
+    },
+    'backend-cleanup': {
+        'task': 'dicom_handler.cleanup_backend',
+        'schedule': crontab(minute=0, hour='*/6'),  # every 6 hours
+        'options': {'expire_seconds': 60 * 30},
+    },
+    'gather-statistics': {
+        'task': 'dicom_handler.gather_statistics',
+        'schedule': crontab(minute='*/30'),  # every 30 minutes
+        'options': {'expire_seconds': 60 * 15},
+    },
+    # --- rule_based_segmentation ---
+    'rbs-reap-stuck-jobs': {
+        'task': 'rule_based_segmentation.reap_stuck_jobs',
+        'schedule': crontab(minute='*/5'),  # every 5 minutes
+        'options': {'expire_seconds': 60 * 4},
+    },
+    # --- dicom_server ---
     'check-storage-limits-every-10-minutes': {
         'task': 'dicom_server.tasks.check_storage_limits_periodic',
         'schedule': 600.0,  # 10 minutes in seconds
-        'options': {'expires': 300}  # Expire if not run within 5 minutes
+        'options': {'expire_seconds': 300}  # Expire if not run within 5 minutes
     },
     # Prune terminal-status job-history rows older than the retention window
     # (DICOM_JOB_RETENTION_DAYS, default 90) — plan §4.13.
     'cleanup-expired-dicom-job-rows-daily': {
         'task': 'dicom_server.tasks.cleanup_expired_job_rows',
         'schedule': crontab(hour=2, minute=30),  # daily at 02:30
-        'options': {'expires': 3600},
+        'options': {'expire_seconds': 3600},
     },
 }
 

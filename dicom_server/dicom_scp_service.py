@@ -109,8 +109,8 @@ class DicomSCPService:
             logger.info(f"DICOM SCP initialized: {self.config.ae_title} on {self.config.host}:{self.config.port}")
             return True
             
-        except Exception as e:
-            logger.error(f"Failed to initialize DICOM SCP: {str(e)}")
+        except Exception:
+            logger.exception("Failed to initialize DICOM SCP")
             return False
     
     def refresh_config(self, force=False):
@@ -143,8 +143,8 @@ class DicomSCPService:
             
             return False
             
-        except Exception as e:
-            logger.error(f"Failed to refresh configuration: {str(e)}")
+        except Exception:
+            logger.exception("Failed to refresh configuration")
             return False
     
     def get_fresh_config(self):
@@ -157,8 +157,8 @@ class DicomSCPService:
         """
         try:
             return DicomServerConfig.objects.get(pk=1)
-        except Exception as e:
-            logger.error(f"Failed to get fresh config: {str(e)}")
+        except Exception:
+            logger.exception("Failed to get fresh config (falling back to cached config)")
             return self.config  # Fallback to cached config
     
     # F26: stable implementation identity (PS3.5 Annex U). pynetdicom's
@@ -305,6 +305,20 @@ class DicomSCPService:
         """
         Start the DICOM SCP service.
         """
+        # Stuck-state guard: _is_running is a boolean shared with the worker
+        # thread (which clears it on fatal errors). If the thread died between
+        # setting it False and the caller noticing, the flag can be True while
+        # nothing is actually listening — without this reset, start() would
+        # return False forever and the supervisor would never recover.
+        if self._is_running and not (
+            self.server_thread is not None and self.server_thread.is_alive()
+        ):
+            logger.warning(
+                "DICOM SCP service flagged running but the listener thread is "
+                "dead — resetting state and (re)starting"
+            )
+            self._is_running = False
+
         if self._is_running:
             logger.warning("DICOM SCP service is already running")
             return False
@@ -336,17 +350,43 @@ class DicomSCPService:
             self.service_status.save()
             
             # Update config last_service_start without triggering updated_at
-            from django.db.models import F
             DicomServerConfig.objects.filter(pk=1).update(
                 last_service_start=timezone.now()
             )
             
-            logger.info(f"DICOM SCP service started on {self.config.host}:{self.config.port}")
+            # Note: the socket bind happens inside the worker thread (pynetdicom
+            # start_server), so this line means "spawn + bookkeeping done" —
+            # not "port listening". The supervisor process's readiness probe
+            # (dicom_service.ScpListener) is what confirms the port accepts
+            # connections; a bind failure surfaces as "DICOM SCP server error".
+            logger.info(
+                f"DICOM SCP service started on {self.config.host}:{self.config.port} "
+                f"(listener thread spawned; awaiting readiness confirmation)"
+            )
             return True
             
-        except Exception as e:
-            logger.error(f"Failed to start DICOM SCP service: {str(e)}")
+        except Exception:
+            logger.exception("Failed to start DICOM SCP service")
             self._is_running = False
+            # If the worker thread was already spawned before the failure
+            # (e.g. a status-row write raised), it may already be binding or
+            # bound the port. Stop it so we do not leave an orphaned listener
+            # contradicting _is_running=False, and so the next start() attempt
+            # is not defeated by our own "Address already in use".
+            if self.server_thread is not None:
+                logger.warning(
+                    "DICOM SCP start failed after the listener thread was "
+                    "spawned — stopping the orphaned thread"
+                )
+                try:
+                    if self.ae:
+                        self.ae.shutdown()
+                    if self.server_thread.is_alive():
+                        self.server_thread.join(timeout=5)
+                except Exception:
+                    logger.exception(
+                        "Could not fully stop the orphaned DICOM SCP listener thread"
+                    )
             return False
     
     def stop(self):
@@ -360,13 +400,27 @@ class DicomSCPService:
         try:
             self._is_running = False
             
-            # Shutdown the AE
+            # Shutdown the AE (in its own try: a failure here must not skip the
+            # thread join and the status bookkeeping below)
             if self.ae:
-                self.ae.shutdown()
+                try:
+                    self.ae.shutdown()
+                except Exception:
+                    logger.exception("AE shutdown failed during service stop")
             
             # Wait for server thread to finish
             if self.server_thread and self.server_thread.is_alive():
                 self.server_thread.join(timeout=5)
+                if self.server_thread.is_alive():
+                    # If we exited under SIGTERM here, the OS will reap the
+                    # process, but the port may stay held for a moment — the
+                    # next boot's "Address already in use" (if any) is likely
+                    # this, not an external conflict.
+                    logger.warning(
+                        "DICOM SCP listener thread still alive after 5s join "
+                        "timeout — shutdown continuing; the port may remain "
+                        "held briefly"
+                    )
             
             # Update service status
             self.service_status.is_running = False
@@ -381,8 +435,8 @@ class DicomSCPService:
             logger.info("DICOM SCP service stopped")
             return True
             
-        except Exception as e:
-            logger.error(f"Failed to stop DICOM SCP service: {str(e)}")
+        except Exception:
+            logger.exception("Failed to stop DICOM SCP service")
             return False
     
     def restart(self):
@@ -391,7 +445,15 @@ class DicomSCPService:
         Reloads configuration from database before restarting.
         """
         logger.info("Restarting DICOM SCP service...")
-        self.stop()
+        if not self.stop():
+            logger.error(
+                "Stop phase of restart failed — the old listener may still be "
+                "holding the port; the bind below may fail with 'Address "
+                "already in use'"
+            )
+        # Give the OS time to release the port after the (potentially slow)
+        # AE shutdown; a bind failure here is the symptom to look for.
+        logger.debug("Waiting 2s for the previous listener to release the port")
         time.sleep(2)
         
         # Reload configuration from database
@@ -411,8 +473,11 @@ class DicomSCPService:
                 block=True,
                 evt_handlers=handlers
             )
-        except Exception as e:
-            logger.error(f"DICOM SCP server error: {str(e)}")
+        except Exception:
+            logger.exception(
+                f"DICOM SCP server error on {self.config.host}:{self.config.port} "
+                f"(AE title {self.config.ae_title}) — listener thread exiting"
+            )
             self._is_running = False
     
     def _get_event_handlers(self):
@@ -501,6 +566,30 @@ class DicomSCPService:
         except Exception as e:
             logger.error(f"Error validating calling AE: {str(e)}")
             return False
+
+    def _is_local_liveness_peer(self, calling_ae, remote_ip):
+        """True only for the reserved liveness self-test AE on loopback.
+
+        The on-demand C-STORE self-test (``liveness.run_cstore_self_test``)
+        acts as an SCU against this process's own listener using the fixed
+        ``DEFAULT_SELFTEST_CALLING_AE``. There is deliberately no
+        RemoteDicomNode row for it, so with ``require_calling_ae_validation``
+        on it would be rejected at ACSE level and every self-test would fail.
+        AE titles carry no authentication, so the exemption is granted ONLY
+        when the peer's source address is loopback — a remote peer claiming
+        the same title cannot present a 127.0.0.1/::1 source address and
+        remains subject to the allow-list. This keeps the self-test on the
+        real ACSE validation path (association logging, C-STORE handler, etc.)
+        instead of bypassing access control outright.
+        """
+        from .liveness import DEFAULT_SELFTEST_CALLING_AE
+        if calling_ae != DEFAULT_SELFTEST_CALLING_AE:
+            return False
+        try:
+            import ipaddress
+            return ipaddress.ip_address(remote_ip).is_loopback
+        except (ValueError, TypeError):
+            return False
     
     def _log_transaction(self, transaction_type, status, event, **kwargs):
         """
@@ -574,8 +663,14 @@ class DicomSCPService:
         
         logger.info(f"Association requested from {calling_ae} ({remote_ip})")
         
-        # Validate calling AE title
-        if not self._validate_calling_ae(calling_ae):
+        # Validate calling AE title (the reserved local self-test AE is
+        # exempted, but only for genuine loopback peers — see
+        # _is_local_liveness_peer).
+        if self._is_local_liveness_peer(calling_ae, remote_ip):
+            logger.debug(
+                f"Association validation exempt: local liveness self-test "
+                f"({calling_ae} from {remote_ip})")
+        elif not self._validate_calling_ae(calling_ae):
             logger.warning(f"Association rejected: Calling AE '{calling_ae}' not authorized")
             self._log_transaction(
                 'ASSOCIATION',

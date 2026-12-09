@@ -151,6 +151,14 @@ def process_single_file(file_info):
             if modality not in ['CT', 'MR', 'PT']:
                 return {"status": "skipped", "reason": "unsupported_modality", "modality": modality, "file_path": file_path}
             
+            # Skip synthetic liveness-test studies (reserved UID) so the on-demand
+            # self-test artifact never enters the export pipeline. The UID is a
+            # fixed constant shared with the self-test generator.
+            from dicom_server.liveness import LIVENESS_TEST_STUDY_UID
+            study_instance_uid = getattr(dicom_data, 'StudyInstanceUID', None)
+            if study_instance_uid and str(study_instance_uid) == LIVENESS_TEST_STUDY_UID:
+                return {"status": "skipped", "reason": "liveness_test", "file_path": file_path}
+            
             # Check if SOP Instance UID exists
             sop_instance_uid = getattr(dicom_data, 'SOPInstanceUID', None)
             if not sop_instance_uid:

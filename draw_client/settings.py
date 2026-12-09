@@ -254,46 +254,12 @@ CELERY_RESULT_BACKEND = 'django-db'
 CELERY_RESULT_EXTENDED = True
 
 # Celery Beat Configuration
+# Database-backed scheduler: beat reads its schedule from the PeriodicTask
+# table. The entries are upserted into that table from app.conf.beat_schedule
+# on every beat startup — the schedule itself lives in draw_client/celery.py
+# (single source of truth). Do NOT define CELERY_BEAT_SCHEDULE here: it is
+# ignored by the DatabaseScheduler and would be misleading.
 CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
-
-# Celery Beat Schedule - Periodic Tasks
-from celery.schedules import crontab
-
-CELERY_BEAT_SCHEDULE = {
-    'backend-cleanup': {
-        'task': 'dicom_handler.cleanup_backend',
-        'schedule': crontab(minute=0, hour='*/6'),  # Run every 6 hours
-        'options': {
-            'expires': 60 * 30,  # Task expires after 30 minutes if not picked up
-        },
-    },
-    'gather-statistics': {
-        'task': 'dicom_handler.gather_statistics',
-        'schedule': crontab(minute='*/30'),  # Run every 30 hours
-        'options': {
-            'expires': 60 * 15,  # Task expires after 15 minutes if not picked up
-        },
-    },
-    'dicom-export': {
-        'task': 'dicom_handler.run_chain_a_export_pipeline',
-        'schedule': crontab(minute='*/10'), # Run every 10 minutes
-        'options': {
-            'expires': 60 * 30, # Task expiry after 30 min if not picked up
-        },   
-    },
-    'dicom-import': {
-        'task': 'dicom_handler.run_chain_b_pipeline',
-        'schedule': crontab(minute='*/3'), # Run every 3 minutes
-        'options': {
-            'expires': 60 * 30, # Task expiry after 30 min if not picked up
-        },
-    },
-    'rbs-reap-stuck-jobs': {
-        'task': 'rule_based_segmentation.reap_stuck_jobs',
-        'schedule': crontab(minute='*/5'),  # every 5 minutes
-        'options': {'expires': 60 * 4},
-    },
-}
 
 # Redirects after login and logout
 

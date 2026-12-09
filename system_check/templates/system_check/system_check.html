@@ -10,10 +10,24 @@
             <h1 class="text-3xl font-bold text-gray-900 mb-2">System Check</h1>
             <p class="text-gray-600">Tasks, services and configuration health for this application</p>
         </div>
-        <label class="flex items-center space-x-2 cursor-pointer">
-            <input type="checkbox" id="auto-refresh-toggle" class="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
-            <span class="text-sm text-gray-700">Auto-refresh (30s)</span>
-        </label>
+        <div class="flex items-center gap-4">
+            {% csrf_token %}
+            {% if liveness_run_url and dicom_service_enabled %}
+            <button type="button" id="run-liveness"
+                    class="px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed">
+                Run liveness test
+            </button>
+            <span id="liveness-status" class="text-sm text-gray-500"></span>
+            {% elif liveness_run_url %}
+            <span class="text-xs text-gray-400" title="Enable the DICOM service to run the C-STORE self-test">
+                Liveness test unavailable — DICOM service is disabled
+            </span>
+            {% endif %}
+            <label class="flex items-center space-x-2 cursor-pointer">
+                <input type="checkbox" id="auto-refresh-toggle" class="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
+                <span class="text-sm text-gray-700">Auto-refresh (30s)</span>
+            </label>
+        </div>
     </div>
 
     <!-- Overall banner -->
@@ -103,6 +117,102 @@
 
 <script>
 (function () {
+    // ---- On-demand liveness test (local C-STORE self-test + remote C-ECHO) ----
+    // The probe above is read-only. This button is the explicit trigger: it
+    // queues the job rows, polls until they settle, then reloads so the full
+    // probe display refreshes. Nothing runs on a schedule.
+    var runBtn = document.getElementById('run-liveness');
+    if (runBtn) {
+        var cfg = {
+            runUrl: "{{ liveness_run_url|default:'' }}",
+            selftestBase: "{{ selftest_status_base|default:'' }}",
+            connectionBase: "{{ connection_status_base|default:'' }}",
+            csrf: (function () {
+                var el = document.querySelector('input[name="csrfmiddlewaretoken"]');
+                return el ? el.value : '';
+            })(),
+            pollMs: 1500,
+            timeoutMs: 45000
+        };
+        var statusEl = document.getElementById('liveness-status');
+
+        function setBusy(text) {
+            runBtn.disabled = true;
+            runBtn.textContent = text;
+        }
+
+        function getJson(url) {
+            return fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); });
+        }
+
+        function runLiveness() {
+            if (!cfg.runUrl) return;
+            setBusy('Running\u2026');
+            if (statusEl) statusEl.textContent = 'Queuing\u2026';
+            fetch(cfg.runUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: 'csrfmiddlewaretoken=' + encodeURIComponent(cfg.csrf)
+            }).then(function (r) {
+                if (!r.ok) { throw new Error('HTTP ' + r.status); }
+                return r.text().then(function (txt) {
+                    try { return JSON.parse(txt); }
+                    catch (e) { throw new Error('Non-JSON response (HTTP ' + r.status + ')'); }
+                });
+            })
+              .then(function (d) {
+                  if (!d.success) throw new Error(d.message || 'Could not queue the liveness test');
+                  return pollUntilSettled(d.selftest_id, d.connection_test_ids || []);
+              })
+              .then(function (summary) {
+                  if (statusEl) statusEl.textContent = summary;
+                  setBusy('Run complete');
+                  setTimeout(function () { window.location.reload(); }, 900);
+              })
+              .catch(function (e) {
+                  setBusy('Run liveness test');
+                  if (statusEl) statusEl.textContent = 'Failed: ' + (e && e.message ? e.message : e);
+                  console.error('liveness test error', e);
+              });
+        }
+
+        function pollUntilSettled(selftestId, connectionIds) {
+            return new Promise(function (resolve, reject) {
+                var deadline = Date.now() + cfg.timeoutMs;
+                function tick() {
+                    var jobs = [];
+                    if (cfg.selftestBase && selftestId) {
+                        jobs.push(getJson(cfg.selftestBase + '/' + selftestId + '/status/'));
+                    }
+                    connectionIds.forEach(function (id) {
+                        if (cfg.connectionBase) jobs.push(getJson(cfg.connectionBase + '/' + id + '/status/'));
+                    });
+                    if (!jobs.length) { resolve('No jobs to run'); return; }
+                    Promise.all(jobs).then(function (results) {
+                        var pending = results.filter(function (r) {
+                            return r && (r.status === 'pending' || r.status === 'in_progress');
+                        }).length;
+                        var failed = results.filter(function (r) { return r && r.status === 'failed'; }).length;
+                        if (pending === 0) {
+                            resolve(failed ? ('Done \u2014 ' + failed + ' of ' + results.length + ' failed')
+                                           : 'Done \u2014 all passed');
+                            return;
+                        }
+                        if (Date.now() > deadline) {
+                            reject(new Error('Timed out waiting for the DICOM service to run the test'));
+                            return;
+                        }
+                        setTimeout(tick, cfg.pollMs);
+                    }).catch(reject);
+                }
+                setTimeout(tick, cfg.pollMs);
+            });
+        }
+
+        runBtn.addEventListener('click', runLiveness);
+    }
+
     // ---- Status filtering ----
     var chips = document.querySelectorAll('.filter-chip');
     var rows = document.querySelectorAll('.check-row');
@@ -154,16 +264,18 @@
 
     // ---- Auto refresh ----
     var toggle = document.getElementById('auto-refresh-toggle');
-    var timer = null;
-    function start() {
-        if (timer) return;
-        timer = setInterval(function () { window.location.reload(); }, 30000);
+    if (toggle) {
+        var timer = null;
+        function start() {
+            if (timer) return;
+            timer = setInterval(function () { window.location.reload(); }, 30000);
+        }
+        function stop() {
+            if (timer) { clearInterval(timer); timer = null; }
+        }
+        if (toggle.checked) start();
+        toggle.addEventListener('change', function () { toggle.checked ? start() : stop(); });
     }
-    function stop() {
-        if (timer) { clearInterval(timer); timer = null; }
-    }
-    if (toggle.checked) start();
-    toggle.addEventListener('change', function () { toggle.checked ? start() : stop(); });
 })();
 </script>
 {% endblock %}

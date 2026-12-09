@@ -31,6 +31,11 @@ urlpatterns = [
     
     # Connection tests (queued C-ECHO, executed by the DICOM service poller)
     path('qr/connection-tests/<int:test_id>/status/', views_qr.connection_test_status, name='connection_test_status'),
+
+    # On-demand liveness test (local C-STORE self-test + per-node C-ECHO),
+    # executed by the DICOM service poller — only when explicitly requested.
+    path('qr/liveness-test/run/', views_qr.liveness_test_run, name='liveness_test_run'),
+    path('qr/liveness-test/<int:test_id>/status/', views_qr.selftest_status, name='selftest_status'),
     
     # Retrieve Operations
     path('qr/retrieve/study/<int:result_id>/', views_qr.retrieve_study, name='retrieve_study'),

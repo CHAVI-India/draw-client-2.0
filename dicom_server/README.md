@@ -265,6 +265,50 @@ On your CT/MRI/PACS system:
 3. Test the connection using the modality's built-in test function
 4. Send a test study
 
+#### Option D: On-Demand Liveness Self-Test (in-container)
+
+The **System Check** page shows a *passive* heartbeat ("is the process
+alive?"). That does **not** prove the SCP actually stores a study. For a
+real, protocol-level answer use the **on-demand liveness test**, which:
+
+1. C-STOREs a tiny synthetic CT object to the local listener
+   (`127.0.0.1:port`, Called AE = your configured AE). This proves the
+   service *stores* a study.
+2. For each configured remote node (host + outgoing AE), sends a **C-ECHO**.
+
+It runs **only when you explicitly request it** — never on a schedule — and
+executes **inside the DICOM service container** (the web thread only queues
+the job rows; the service poller runs them), so no cross-container host
+configuration is needed.
+
+**How it is wired** (mirrors the existing remote C-ECHO flow):
+
+| Piece | File |
+|---|---|
+| `DicomSelfTest` job model | `dicom_server/models.py` |
+| Object synthesis + C-STORE | `dicom_server/liveness.py` |
+| Poller runner `_run_self_test` | `dicom_server/dicom_service.py` |
+| Trigger + status endpoints | `dicom_server/views_qr.py` (`liveness_test_run`, `selftest_status`) |
+| URLs | `dicom_server/urls.py` (`dicom_server:liveness_test_run`, `dicom_server:selftest_status`) |
+| Probe display (read-only) | `system_check/probes.py` |
+
+**Endpoints:**
+```http
+POST /dicom-server/qr/liveness-test/run/              # queue the test
+GET  /dicom-server/qr/liveness-test/<id>/status/      # poll the C-STORE result
+GET  /dicom-server/qr/connection-tests/<id>/status/   # poll a remote C-ECHO
+```
+
+**Safety / side effects:** the synthetic study uses a reserved
+`StudyInstanceUID` (`dicom_server.liveness.LIVENESS_TEST_STUDY_UID`), so:
+- Chain A (task1) skips it — it never enters the export pipeline.
+- After each run the service best-effort removes the stored object from the
+  datastore. The pipeline skip is the safety net even if cleanup misses.
+
+Because it touches the datastore (and, for the C-ECHO, *other* institutions'
+DICOM servers), it is deliberately a manual action, not something the status
+page fires on every load.
+
 ### Step 12: Verify File Reception
 
 After sending test files:

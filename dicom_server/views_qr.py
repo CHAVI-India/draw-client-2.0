@@ -17,6 +17,7 @@ from django.db.models import Q
 from .models import (
     DicomConnectionTest,
     DicomPushJob,
+    DicomSelfTest,
     RemoteDicomNode,
     DicomQuery,
     DicomQueryResult,
@@ -157,6 +158,46 @@ def connection_test_status(request, test_id):
     })
 
 
+@login_required
+@require_http_methods(["POST"])
+def liveness_test_run(request):
+    """Queue the on-demand DICOM liveness test: one local C-STORE self-test
+    plus, for each configured remote node, a C-ECHO.
+
+    The web thread only creates the job rows; the standalone DICOM service
+    poller (in the SCP container) claims and executes them. Nothing runs on a
+    schedule — this is triggered only by an explicit request. The UI polls
+    ``selftest_status`` and ``connection_test_status`` for the outcomes.
+    """
+    selftest = DicomSelfTest.objects.create()
+
+    connection_tests = []
+    for node in RemoteDicomNode.objects.filter(
+        host__gt='', outgoing_ae_title__gt=''
+    ):
+        connection_tests.append(DicomConnectionTest.objects.create(node=node))
+
+    return JsonResponse({
+        'success': True,
+        'selftest_id': str(selftest.pk),
+        'connection_test_ids': [str(t.pk) for t in connection_tests],
+        'message': 'Liveness test queued',
+    })
+
+
+@login_required
+def selftest_status(request, test_id):
+    """Get status of a queued local C-STORE self-test (AJAX polling)."""
+    test = get_object_or_404(DicomSelfTest, pk=test_id)
+    return JsonResponse({
+        'status': test.status,
+        'message': test.message,
+        'error': test.error,
+        'latency_ms': test.latency_ms,
+        'checked_at': test.checked_at.isoformat() if test.checked_at else None,
+    })
+
+
 # ============================================================================
 # Query Views
 # ============================================================================
@@ -170,15 +211,24 @@ def query_interface(request):
         messages.warning(request, 'No active remote nodes configured. Please add a remote node first.')
         return redirect('dicom_server:remote_nodes_list')
     
-    # Get selected node from session or use first node
-    selected_node_id = request.session.get('selected_node_id')
-    if selected_node_id:
-        try:
-            selected_node = RemoteDicomNode.objects.get(pk=selected_node_id)
-        except RemoteDicomNode.DoesNotExist:
-            selected_node = nodes.first()
-    else:
+    # Preselect node: ?remote_node=<id> (per-row Query button) > session > first
+    selected_node = None
+    get_node_id = request.GET.get('remote_node')
+    if get_node_id:
+        selected_node = RemoteDicomNode.objects.filter(
+            pk=get_node_id, is_active=True, supports_c_find=True
+        ).first()
+    if selected_node is None:
+        selected_node_id = request.session.get('selected_node_id')
+        if selected_node_id:
+            try:
+                selected_node = RemoteDicomNode.objects.get(pk=selected_node_id)
+            except RemoteDicomNode.DoesNotExist:
+                selected_node = None
+    if selected_node is None:
         selected_node = nodes.first()
+    if selected_node is not None:
+        request.session['selected_node_id'] = selected_node.id
     
     if request.method == 'POST':
         form = DicomQueryForm(request.POST)
