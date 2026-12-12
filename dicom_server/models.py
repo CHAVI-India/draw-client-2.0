@@ -179,13 +179,13 @@ class DicomServerConfig(models.Model):
     
     enable_storage_cleanup = models.BooleanField(
         default=False,
-        help_text="Enable manual/retention cleanup utilities. Automatic cleanup on limit breach is no longer performed."
+        help_text="Enable the periodic retention cleanup: studies older than the retention window are deleted from the database (cascade), then their files are removed from storage."
     )
     
     storage_retention_days = models.IntegerField(
         default=30,
         validators=[MinValueValidator(1), MaxValueValidator(3650)],
-        help_text="Number of days to retain files before cleanup (only if cleanup is enabled)."
+        help_text="Number of days a DICOM study is retained before the periodic retention cleanup deletes it (applies only if cleanup is enabled)."
     )
     
     # Cached Storage Statistics (to avoid slow filesystem walks on every page load)

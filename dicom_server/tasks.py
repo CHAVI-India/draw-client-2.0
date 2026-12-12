@@ -5,6 +5,7 @@ Handles async database operations to avoid blocking DICOM transfers.
 
 from celery import shared_task
 from celery.schedules import crontab
+from django.db import transaction
 from django.utils import timezone
 from datetime import timedelta
 import logging
@@ -238,3 +239,142 @@ def cleanup_expired_job_rows():
         f"{retention_days} days: {deleted}"
     )
     return deleted
+
+
+# Series pipeline statuses in which work is still in flight (files may still
+# flow to/from the DRAW server or remote DICOM nodes). A study with any
+# series in one of these states is skipped by the retention cleanup.
+ACTIVE_SERIES_STATUSES = {
+    'UNPROCESSED',
+    'RULE_MATCHED',
+    'PENDING_TRANSFER_TO_DRAW_SERVER',
+    'RTSTRUCTURE_RECEIVED',
+}
+# SegmentationJob statuses meaning a job is still running.
+OPEN_SEGMENTATION_JOB_STATUSES = {'PENDING', 'STARTED'}
+
+
+@shared_task(ignore_result=True)
+def cleanup_expired_studies():
+    """
+    DB-first retention cleanup of DICOM studies.
+
+    When DicomServerConfig.enable_storage_cleanup is True, studies whose
+    created_at is older than storage_retention_days are removed in this
+    order (per study, oldest first):
+      1. Collect the file paths the DB rows reference
+         (DICOMInstance.instance_path; RTStructureFileImport
+         deidentified/reidentified paths).
+      2. Delete the DB rows: DICOMStudy cascades to DICOMSeries,
+         DICOMInstance, RTStructureFileImport, DICOMFileExport;
+         the Patient row is deleted when the study was its last one.
+         SegmentationJob rows survive (their study/series FKs are SET_NULL).
+      3. Delete the collected files from disk under the storage root and
+         prune now-empty directories.
+
+    Studies whose series are in an active pipeline state, or that still have
+    an open (PENDING/STARTED) SegmentationJob, are skipped.
+    """
+    try:
+        from .models import DicomServerConfig
+        from .storage_cleanup import purge_paths_from_storage
+        from dicom_handler.models import (
+            DICOMInstance,
+            DICOMStudy,
+            Patient,
+            RTStructureFileImport,
+            SystemConfiguration,
+        )
+        from rule_based_segmentation.models import SegmentationJob
+
+        config = DicomServerConfig.objects.get(pk=1)
+        if not config.enable_storage_cleanup:
+            logger.info("[STUDY RETENTION] Storage cleanup disabled; skipping")
+            return None
+
+        retention_days = config.storage_retention_days
+        cutoff = timezone.now() - timedelta(days=retention_days)
+
+        root = SystemConfiguration.objects.get(pk=1).folder_configuration
+        if not root:
+            logger.warning("[STUDY RETENTION] No storage path configured; skipping")
+            return None
+
+        studies = (
+            DICOMStudy.objects.filter(created_at__lt=cutoff)
+            .select_related('patient')
+            .order_by('created_at')
+        )
+
+        stats = {
+            'studies_deleted': 0,
+            'studies_skipped': 0,
+            'files_deleted': 0,
+            'errors': 0,
+        }
+
+        for study in studies.iterator():
+            series = list(study.dicomseries_set.all())
+
+            # Skip studies still in an active pipeline state.
+            if any(s.series_processsing_status in ACTIVE_SERIES_STATUSES for s in series):
+                stats['studies_skipped'] += 1
+                logger.info(
+                    f"[STUDY RETENTION] Skipping study {study.study_instance_uid}: "
+                    f"active series status"
+                )
+                continue
+            if SegmentationJob.objects.filter(
+                dicom_series__study=study,
+                status__in=OPEN_SEGMENTATION_JOB_STATUSES,
+            ).exists():
+                stats['studies_skipped'] += 1
+                logger.info(
+                    f"[STUDY RETENTION] Skipping study {study.study_instance_uid}: "
+                    f"open segmentation job"
+                )
+                continue
+
+            # 1. Collect the file paths the DB rows reference (before the cascade).
+            paths = set(DICOMInstance.objects.filter(
+                series_instance_uid__study=study,
+            ).exclude(instance_path__isnull=True).exclude(instance_path='').values_list('instance_path', flat=True))
+            for received, reidentified in RTStructureFileImport.objects.filter(
+                deidentified_series_instance_uid__study=study
+            ).values_list('deidentified_rt_structure_file_path', 'reidentified_rt_structure_file_path'):
+                if received:
+                    paths.add(received)
+                if reidentified:
+                    paths.add(reidentified)
+
+            # 2. Delete the DB rows (cascade), and the Patient when orphaned.
+            try:
+                with transaction.atomic():
+                    patient = study.patient
+                    study.delete()
+                    if patient is not None and not patient.dicomstudy_set.exists():
+                        patient.delete()
+                stats['studies_deleted'] += 1
+            except Exception as e:
+                stats['errors'] += 1
+                logger.error(
+                    f"[STUDY RETENTION] DB delete failed for study {study.study_instance_uid}: {e}",
+                    exc_info=True,
+                )
+                continue
+
+            # 3. Delete the files from disk (missing files are tolerated).
+            purge_stats = purge_paths_from_storage(paths, root)
+            stats['files_deleted'] += purge_stats['files_deleted']
+            stats['errors'] += purge_stats['errors']
+
+        logger.info(
+            f"[STUDY RETENTION] Completed: retention={retention_days} days, "
+            f"deleted={stats['studies_deleted']} studies ({stats['files_deleted']} files), "
+            f"skipped={stats['studies_skipped']}, errors={stats['errors']}"
+        )
+        return stats
+
+    except Exception as e:
+        logger.error(f"[STUDY RETENTION] Failed: {str(e)}", exc_info=True)
+        raise

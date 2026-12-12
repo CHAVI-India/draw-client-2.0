@@ -7,12 +7,18 @@ from dicom_server.models import DicomServerConfig, DicomServiceStatus
 from dicom_server.dicom_scp_service import DicomSCPService
 from dicom_handler.models import SystemConfiguration
 import tempfile
-import time
-import threading
 
 
 class DicomSCPServiceTestCase(TestCase):
-    """Test DicomSCPService class."""
+    """Test DicomSCPService class.
+
+    Note: DicomSCPService.start() is NON-blocking — it spawns the pynetdicom
+    listener on its own daemon thread and returns. Call it directly on the
+    test thread (not from a background thread): a background starter thread
+    opens its own DB connection, races with stop() (which then sees
+    _is_running=False and no-ops, orphaning the listener), and leaks a live
+    session that blocks the test runner's DROP DATABASE at teardown.
+    """
     
     def setUp(self):
         """Set up test data."""
@@ -54,46 +60,23 @@ class DicomSCPServiceTestCase(TestCase):
     def test_service_start_creates_status(self):
         """Test starting service creates status entry."""
         service = DicomSCPService()
-        
-        # Start in a thread since it's blocking
-        def start_service():
-            try:
-                service.start()
-            except Exception:
-                pass
-        
-        thread = threading.Thread(target=start_service, daemon=True)
-        thread.start()
-        
-        # Give it a moment to start
-        time.sleep(2)
-        
-        # Check status was created
-        status = DicomServiceStatus.objects.filter(pk=1).first()
-        if status:
+        try:
+            self.assertTrue(service.start())
+
+            # Check status was created with a process id
+            status = DicomServiceStatus.objects.filter(pk=1).first()
+            self.assertIsNotNone(status)
             self.assertIsNotNone(status.process_id)
-        
-        # Stop the service
-        service.stop()
+        finally:
+            service.stop()
     
     def test_service_stop(self):
         """Test stopping service."""
         service = DicomSCPService()
-        
-        # Start service in thread
-        def start_service():
-            try:
-                service.start()
-            except Exception:
-                pass
-        
-        thread = threading.Thread(target=start_service, daemon=True)
-        thread.start()
-        time.sleep(2)
-        
-        # Stop service
-        service.stop()
-        time.sleep(1)
+        try:
+            self.assertTrue(service.start())
+        finally:
+            service.stop()
         
         # Check it stopped
         self.assertFalse(service.is_running)
@@ -115,9 +98,12 @@ class ServiceManagerTestCase(TestCase):
         from dicom_server.service_manager import cleanup_stale_status
         
         # Create stale status
-        DicomServiceStatus.objects.create(
-            is_running=True,
-            process_id=99999  # Non-existent process
+        DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                process_id=99999  # Non-existent process
+            )
         )
         
         cleanup_stale_status()

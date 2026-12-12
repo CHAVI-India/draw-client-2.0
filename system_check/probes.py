@@ -153,6 +153,9 @@ EXPECTED_PERIODIC = [
     {"task": "dicom_server.tasks.cleanup_expired_job_rows",
      "label": "Prune old job-history rows",
      "cadence": "daily at 02:30", "warn_seconds": 25 * 3600, "no_result": True},
+    {"task": "dicom_server.tasks.cleanup_expired_studies",
+     "label": "Study retention cleanup (DB then disk)",
+     "cadence": "daily at 03:00", "warn_seconds": 25 * 3600, "no_result": True},
 ]
 
 

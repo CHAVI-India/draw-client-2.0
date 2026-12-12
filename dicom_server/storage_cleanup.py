@@ -151,70 +151,66 @@ def get_storage_usage(storage_path):
     return stats
 
 
-def check_and_cleanup_if_needed(service):
+def purge_paths_from_storage(paths, root):
     """
-    Check storage usage and perform cleanup if needed.
-    
+    Remove specific file paths from storage (DB-driven retention cleanup).
+
+    Called by ``tasks.cleanup_expired_studies`` *after* a study's database
+    rows have been deleted, so the paths here always come from the DB
+    (DICOMInstance.instance_path, RTStructureFileImport deidentified/reidentified
+    paths) rather than from a filesystem walk.
+
+    Security: only paths that resolve inside ``root`` are ever deleted
+    (guards against path traversal / stray values in the DB).
+    Missing files are tolerated (they may have been moved or deleted already).
+
     Args:
-        service: DicomSCPService instance
-        
+        paths: iterable of absolute file paths to delete
+        root: storage root (SystemConfiguration.folder_configuration)
+
     Returns:
-        bool: True if cleanup was performed, False otherwise
+        dict: {files_deleted, bytes_freed, missing, rejected, errors}
     """
-    try:
-        from dicom_handler.models import SystemConfiguration
-        from .models import DicomServerConfig
-        
-        # Always fetch fresh configuration from database to avoid stale cached values
-        dicom_config = DicomServerConfig.objects.get(pk=1)
-        system_config = SystemConfiguration.objects.get(pk=1)
-        storage_path = system_config.folder_configuration
-        
-        if not storage_path:
-            logger.warning("Storage path not configured")
-            return False
-        
-        # Check if cleanup is enabled
-        if not dicom_config.enable_storage_cleanup:
-            return False
-        
-        # Get current usage
-        usage = get_storage_usage(storage_path)
-        current_gb = usage['total_gb']
-        max_gb = dicom_config.max_storage_size_gb
-        
-        logger.info(f"Cleanup check: {current_gb}GB used / {max_gb}GB max")
-        
-        # Check if we're over the limit
-        if current_gb >= max_gb:
-            logger.warning(f"Storage limit reached: {current_gb}GB / {max_gb}GB")
-            
-            # Calculate how much space we need to free
-            # Free up 20% of max storage or 10GB, whichever is larger
-            target_free_gb = max(10, max_gb * 0.2)
-            
-            # Perform cleanup
-            cleanup_stats = cleanup_old_files(
-                storage_path,
-                dicom_config.storage_retention_days,
-                target_free_gb
-            )
-            
-            # Log cleanup action
-            from .models import DicomTransaction
-            DicomTransaction.objects.create(
-                transaction_type='CLEANUP',
-                status='SUCCESS' if cleanup_stats['errors'] == 0 else 'PARTIAL',
-                calling_ae_title='SYSTEM',
-                remote_ip='127.0.0.1',
-                files_processed=cleanup_stats['files_deleted'],
-                error_message=f"Freed {cleanup_stats['space_freed_gb']}GB, {cleanup_stats['errors']} errors" if cleanup_stats['errors'] > 0 else None
-            )
-            
-            return True
-        
-        return False
-        
-    except Exception as e:
-        logger.error(f"Error in storage cleanup check: {str(e)}")
-        return False
+    stats = {
+        'files_deleted': 0,
+        'bytes_freed': 0,
+        'missing': 0,
+        'rejected': 0,
+        'errors': 0
+    }
+
+    if not root or not os.path.exists(root):
+        logger.warning(f"purge_paths_from_storage: storage root not found: {mask_sensitive_data(root, 'file_path')}")
+        return stats
+
+    root_real = os.path.realpath(root)
+
+    for path in paths:
+        if not path:
+            continue
+        real = os.path.realpath(path)
+        # Only delete files that live inside the storage root, never the root itself.
+        if real == root_real or os.path.commonpath([real, root_real]) != root_real:
+            stats['rejected'] += 1
+            logger.warning(f"Refusing to delete path outside storage root: {mask_sensitive_data(path, 'file_path')}")
+            continue
+        try:
+            size = os.path.getsize(real)
+            os.remove(real)
+            stats['files_deleted'] += 1
+            stats['bytes_freed'] += size
+            logger.debug(f"Deleted stale file: {mask_sensitive_data(real, 'file_path')}")
+        except FileNotFoundError:
+            stats['missing'] += 1
+        except Exception as e:
+            stats['errors'] += 1
+            logger.error(f"Error deleting file {mask_sensitive_data(real, 'file_path')}: {str(e)}")
+
+    # Prune directories left empty by the deletions above.
+    _cleanup_empty_directories(root_real)
+
+    logger.info(
+        f"purge_paths_from_storage: deleted {stats['files_deleted']} files, "
+        f"missing {stats['missing']}, rejected {stats['rejected']}, errors {stats['errors']}"
+    )
+    return stats

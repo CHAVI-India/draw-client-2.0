@@ -108,9 +108,18 @@ class DicomServiceStatusTestCase(TestCase):
     
     def test_create_status(self):
         """Test creating service status."""
-        status = DicomServiceStatus.objects.create(
-            is_running=True,
-            process_id=12345
+        # DicomServiceStatus is a singleton (pk=1); use update_or_create so
+        # this works even if a row was already committed (e.g. by a test
+        # that starts a real service in a background thread).
+        status, _ = DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                process_id=12345,
+                total_connections=0,
+                total_files_received=0,
+                total_bytes_received=0,
+            )
         )
         
         self.assertTrue(status.is_running)
@@ -120,8 +129,14 @@ class DicomServiceStatusTestCase(TestCase):
     
     def test_increment_counters(self):
         """Test incrementing statistics counters."""
-        status = DicomServiceStatus.objects.create(
-            is_running=True
+        status, _ = DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                total_connections=0,
+                total_files_received=0,
+                total_bytes_received=0,
+            )
         )
         
         # Increment counters
@@ -137,10 +152,13 @@ class DicomServiceStatusTestCase(TestCase):
     
     def test_average_file_size_calculation(self):
         """Test average file size calculation."""
-        status = DicomServiceStatus.objects.create(
-            is_running=True,
-            total_files_received=10,
-            total_bytes_received=10485760  # 10 MB
+        status, _ = DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                total_files_received=10,
+                total_bytes_received=10485760  # 10 MB
+            )
         )
         
         avg_size = status.average_file_size_mb
@@ -148,9 +166,12 @@ class DicomServiceStatusTestCase(TestCase):
     
     def test_average_file_size_zero_files(self):
         """Test average file size with zero files."""
-        status = DicomServiceStatus.objects.create(
-            is_running=True,
-            total_files_received=0
+        status, _ = DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                total_files_received=0
+            )
         )
         
         avg_size = status.average_file_size_mb

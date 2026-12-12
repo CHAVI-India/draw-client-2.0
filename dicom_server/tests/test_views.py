@@ -50,10 +50,14 @@ class DashboardViewTestCase(TestCase):
         """Test dashboard displays service status."""
         self.client.login(username='testuser', password='testpass123')
         
-        # Create service status
-        DicomServiceStatus.objects.create(
-            is_running=True,
-            process_id=12345
+        # Create service status (singleton pk=1; update_or_create so a row
+        # committed by a background service thread can't break this)
+        DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                process_id=12345
+            )
         )
         
         response = self.client.get(reverse('dicom_server:dashboard'))
@@ -317,9 +321,12 @@ class ServiceStatusAPITestCase(TestCase):
         """Test status API returns JSON."""
         self.client.login(username='testuser', password='testpass123')
         
-        DicomServiceStatus.objects.create(
-            is_running=True,
-            process_id=12345
+        DicomServiceStatus.objects.update_or_create(
+            pk=1,
+            defaults=dict(
+                is_running=True,
+                process_id=12345
+            )
         )
         
         response = self.client.get(reverse('dicom_server:service_status_api'))

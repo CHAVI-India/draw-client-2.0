@@ -107,6 +107,13 @@ app.conf.beat_schedule = {
         'schedule': crontab(hour=2, minute=30),  # daily at 02:30
         'options': {'expire_seconds': 3600},
     },
+    # Retention cleanup: delete studies older than storage_retention_days,
+    # database rows first (cascade), then their files on disk (daily at 03:00).
+    'cleanup-expired-dicom-studies-daily': {
+        'task': 'dicom_server.tasks.cleanup_expired_studies',
+        'schedule': crontab(hour=3, minute=0),
+        'options': {'expire_seconds': 3600},
+    },
 }
 
 
