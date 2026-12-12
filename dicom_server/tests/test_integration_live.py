@@ -420,7 +420,6 @@ class LiveDicomServiceTest(TestCase):
             DicomServerConfig.objects.update_or_create(
                 pk=1,
                 defaults=dict(
-                    service_enabled=True,
                     host='127.0.0.1',
                     port=cls.port,
                     ae_title=OUR_AET,
@@ -701,7 +700,7 @@ class LiveDicomServiceTest(TestCase):
             from dicom_server.models import (
                 DicomConnectionTest, DicomPushJob, DicomQuery, DicomQueryResult,
                 DicomRetrieveJob, DicomServerConfig, DicomServiceStatus,
-                DicomTransaction,
+                DicomTransaction, RemoteDicomNode,
             )
             prefix = UID_ROOT
             committed(lambda: (
@@ -710,6 +709,7 @@ class LiveDicomServiceTest(TestCase):
                 DicomRetrieveJob.objects.all().delete(),
                 DicomPushJob.objects.all().delete(),
                 DicomConnectionTest.objects.all().delete(),
+                RemoteDicomNode.objects.all().delete(),
                 DicomTransaction.objects.all().delete(),
                 DICOMInstance.objects.filter(
                     sop_instance_uid__startswith=prefix).delete(),

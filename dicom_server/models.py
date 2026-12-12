@@ -87,17 +87,7 @@ class DicomServerConfig(models.Model):
     """
     id = models.IntegerField(primary_key=True, default=1, editable=False)
     
-    # Service Status
-    service_enabled = models.BooleanField(
-        default=False,
-        help_text="Enable or disable the DICOM service. When disabled, the service will not accept connections."
-    )
-    auto_start = models.BooleanField(
-        default=False,
-        help_text="DEPRECATED (no effect): the DICOM service is a standalone "
-                  "process, so nothing auto-starts inside the web app. "
-                  "Kept only for database compatibility."
-    )
+
     
     # Network Configuration
     ae_title = models.CharField(

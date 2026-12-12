@@ -111,9 +111,11 @@ class CMoveHandlerContractTestCase(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113}
+        )[0]
         self.service = types.SimpleNamespace(
             config=self.config,
             _log_transaction=lambda *a, **k: None,
@@ -190,9 +192,11 @@ class CGetHandlerContractTestCase(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113}
+        )[0]
         self.service = types.SimpleNamespace(
             config=self.config,
             _log_transaction=lambda *a, **k: None,
@@ -261,8 +265,10 @@ class AbortedAssociationFinalizationTestCase(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113
+        DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113}
         )
         self.series = DICOMSeries.objects.create(
             study=DICOMStudy.objects.create(
@@ -299,9 +305,11 @@ class CStoreStatusCodesTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113}
+        )[0]
         self.config.storage_structure = 'flat'
         self.config.file_naming_convention = 'timestamp'
         self.config.trigger_processing_chain = False
@@ -390,14 +398,17 @@ class FastPathRegistrationTestCase(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113,
-            storage_structure='flat',
-            file_naming_convention='timestamp',
-            validate_dicom_on_receive=False,
-            trigger_processing_chain=True,
-            copy_to_handler_folder=False,
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP', 'host': '127.0.0.1', 'port': 11113,
+                'storage_structure': 'flat',
+                'file_naming_convention': 'timestamp',
+                'validate_dicom_on_receive': False,
+                'trigger_processing_chain': True,
+                'copy_to_handler_folder': False,
+            }
+        )[0]
         file_path = _make_ct_file(self.temp_dir, '1.9.9.30')
         with open(file_path, 'rb') as f:
             self.file_bytes = f.read()
@@ -448,9 +459,11 @@ class DuplicateInstanceReplaceTestCase(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113}
+        )[0]
 
     def _register(self, sop_uid, file_path):
         ds = dcmread(file_path)
@@ -499,7 +512,8 @@ class CFindAbortStatusTest(TestCase):
 
     def setUp(self):
         DicomServerConfig.objects.filter(pk=1).delete()
-        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP')
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'DRAW_SCP'})
         self.node = RemoteDicomNode.objects.create(
             name='Abort Node', host='10.9.8.7', port=104,
             outgoing_ae_title='REMOTE', supports_c_find=True,
@@ -597,7 +611,8 @@ class CFindQueryBuilderTest(TestCase):
 
     def setUp(self):
         DicomServerConfig.objects.filter(pk=1).delete()
-        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP')
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'DRAW_SCP'})
         from dicom_server.query_retrieve_service import (
             DicomQueryRetrieveService)
         self.svc = DicomQueryRetrieveService()
@@ -640,12 +655,15 @@ class CStoreFailureLoggingTest(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113,
-            validate_dicom_on_receive=True,
-            reject_invalid_dicom=True,
-            trigger_processing_chain=False,
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP', 'host': '127.0.0.1', 'port': 11113,
+                'validate_dicom_on_receive': True,
+                'reject_invalid_dicom': True,
+                'trigger_processing_chain': False,
+            }
+        )[0]
         path = _make_ct_file(self.temp_dir, '1.9.9.50')
         with open(path, 'rb') as f:
             self.file_bytes = f.read()

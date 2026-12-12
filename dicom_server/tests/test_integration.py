@@ -25,12 +25,15 @@ class DicomEchoIntegrationTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP',
-            host='127.0.0.1',
-            port=11114,  # Use unique port
-            enable_c_echo=True
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP',
+                'host': '127.0.0.1',
+                'port': 11114,  # Use unique port
+                'enable_c_echo': True
+            }
+        )[0]
     
     def test_c_echo_operation(self):
         """Test C-ECHO (verification) operation."""
@@ -88,14 +91,17 @@ class DicomStoreIntegrationTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP',
-            host='127.0.0.1',
-            port=11115,
-            enable_c_echo=True,
-            enable_c_store=True,
-            storage_structure='flat'
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP',
+                'host': '127.0.0.1',
+                'port': 11115,
+                'enable_c_echo': True,
+                'enable_c_store': True,
+                'storage_structure': 'flat'
+            }
+        )[0]
     
     def create_test_dicom_dataset(self):
         """Create a minimal test DICOM dataset."""
@@ -199,11 +205,14 @@ class ServiceLifecycleTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP',
-            host='127.0.0.1',
-            port=11116
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP',
+                'host': '127.0.0.1',
+                'port': 11116
+            }
+        )[0]
     
     def test_service_start_stop_cycle(self):
         """Test starting and stopping service."""
@@ -255,12 +264,15 @@ class SecurityTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP',
-            host='127.0.0.1',
-            port=11117,
-            require_calling_ae_validation=True
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP',
+                'host': '127.0.0.1',
+                'port': 11117,
+                'require_calling_ae_validation': True
+            }
+        )[0]
     
     def test_ae_validation_enabled(self):
         """Test that AE validation works when enabled."""
@@ -290,10 +302,13 @@ class StorageLimitTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            max_storage_size_gb=1,  # Minimum 1GB required by validation
-            enable_storage_cleanup=False
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'max_storage_size_gb': 1,  # Minimum 1GB required by validation
+                'enable_storage_cleanup': False
+            }
+        )[0]
     
     def test_storage_limit_check(self):
         """Test storage limit checking."""

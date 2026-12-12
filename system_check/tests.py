@@ -15,8 +15,8 @@ class SystemCheckPageTC(TestCase):
     def setUp(self):
         from django.contrib.auth import get_user_model
         from dicom_server.models import DicomServerConfig
-        DicomServerConfig.objects.create(pk=1, ae_title="DRAW_SCP", port=11112,
-                                        service_enabled=True)
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={"ae_title": "DRAW_SCP", "port": 11112})
         self.user = get_user_model().objects.create_user(username="op", password="x")
         self.client.force_login(self.user)
 
@@ -25,7 +25,7 @@ class SystemCheckPageTC(TestCase):
         resp = self.client.get(reverse("system_check:system_check_page"))
         self.assertIn(resp.status_code, (302, 403))  # redirect to login
 
-    def test_page_renders_liveness_button_and_urls_when_enabled(self):
+    def test_page_renders_liveness_button_and_urls(self):
         resp = self.client.get(reverse("system_check:system_check_page"))
         self.assertEqual(resp.status_code, 200)
         content = resp.content.decode()
@@ -36,16 +36,6 @@ class SystemCheckPageTC(TestCase):
         # Read-only probe sections still render.
         self.assertIn("DICOM SCP C-STORE self-test", content)
 
-    def test_button_hidden_when_service_disabled(self):
-        from dicom_server.models import DicomServerConfig
-        DicomServerConfig.objects.filter(pk=1).update(service_enabled=False)
-        resp = self.client.get(reverse("system_check:system_check_page"))
-        self.assertEqual(resp.status_code, 200)
-        content = resp.content.decode()
-        self.assertNotIn('id="run-liveness"', content)
-        self.assertIn("service is disabled", content)
-
-
 class LivenessRunFlowTC(TestCase):
     """The trigger endpoint creates the job rows the button will poll."""
 
@@ -54,7 +44,8 @@ class LivenessRunFlowTC(TestCase):
                                         DicomSelfTest, DicomConnectionTest)
         from django.contrib.auth import get_user_model
 
-        DicomServerConfig.objects.create(pk=1, ae_title="DRAW_SCP", port=11112)
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={"ae_title": "DRAW_SCP", "port": 11112})
         node = RemoteDicomNode.objects.create(
             name="remote1", host="10.0.0.5", port=104,
             outgoing_ae_title="REMOTE_AE", allow_incoming=False,

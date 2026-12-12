@@ -12,16 +12,12 @@
         </div>
         <div class="flex items-center gap-4">
             {% csrf_token %}
-            {% if liveness_run_url and dicom_service_enabled %}
+            {% if liveness_run_url %}
             <button type="button" id="run-liveness"
                     class="px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed">
                 Run liveness test
             </button>
             <span id="liveness-status" class="text-sm text-gray-500"></span>
-            {% elif liveness_run_url %}
-            <span class="text-xs text-gray-400" title="Enable the DICOM service to run the C-STORE self-test">
-                Liveness test unavailable — DICOM service is disabled
-            </span>
             {% endif %}
             <label class="flex items-center space-x-2 cursor-pointer">
                 <input type="checkbox" id="auto-refresh-toggle" class="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500">

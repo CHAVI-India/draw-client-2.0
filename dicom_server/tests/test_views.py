@@ -31,7 +31,7 @@ class DashboardViewTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_dashboard_requires_login(self):
         """Test that dashboard requires authentication."""
@@ -86,7 +86,7 @@ class ConfigurationViewTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_config_requires_login(self):
         """Test that config page requires authentication."""
@@ -164,7 +164,7 @@ class ServiceControlViewsTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_start_service_requires_login(self):
         """Test that starting service requires authentication."""
@@ -240,7 +240,7 @@ class TransactionLogViewTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_transaction_log_requires_login(self):
         """Test that transaction log requires authentication."""
@@ -306,7 +306,7 @@ class ServiceStatusAPITestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_status_api_requires_login(self):
         """Test that status API requires authentication."""

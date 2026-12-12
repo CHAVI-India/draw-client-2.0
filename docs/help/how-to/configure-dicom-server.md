@@ -65,9 +65,8 @@ Save with **Save Configuration**. The running service picks up changes
 **automatically — no manual restart is needed**: it re-reads its config
 continuously, restarts its own listener when the AE Title/Host/Port change,
 and applies the rest (DIMSE services, SOP classes, allowed AE titles,
-timeouts, max query results) live. To *stop* the listener, switch
-**service_enabled** off in the config; the poller keeps running and re-enabling
-it brings the listener back up.
+timeouts, max query results) live. To *stop* the listener, stop the
+standalone service process itself (e.g. `docker compose stop dicom-scp`).
 
 > **Note:** the storage *folder* is set from System Configuration, not here —
 > see [System configuration](/help/how-to/system-configuration/).
@@ -98,9 +97,7 @@ is on).
 A: The DICOM service is a separate process supervised by your deployment —
 check it with `docker compose ps` / `systemctl status` (restart it there if
 needed) and review the [Log Console](/help/how-to/view-logs/). Confirm the
-port shown in Service Status is free, and that **service_enabled** is on in
-the config — on a fresh install the listener stays stopped until you enable
-it.
+port shown in Service Status is free.
 
 **Q: A modality can't associate.**
 A: In order: (1) calling AE title allowed (Remote Nodes), (2) port reachable, (3)

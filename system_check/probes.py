@@ -371,7 +371,7 @@ def probe_services():
         cfg, _ = DicomServerConfig.objects.get_or_create(pk=1)
         st, _ = DicomServiceStatus.objects.get_or_create(pk=1)
         fresh = st.is_heartbeat_fresh
-        if cfg.service_enabled and fresh:
+        if fresh:
             if st.last_heartbeat_at:
                 hb_text = f"heartbeat {timesince(st.last_heartbeat_at, now)} ago"
                 hb_asof = st.last_heartbeat_at
@@ -382,18 +382,11 @@ def probe_services():
                               f"Running (AE {cfg.ae_title} on port {cfg.port}); "
                               f"{hb_text}.",
                               as_of=hb_asof))
-        elif cfg.service_enabled and not fresh:
+        else:
             last = st.last_heartbeat_at
             items.append(item("DICOM SCP service", FAIL,
-                              "Enabled but no recent heartbeat — the dicom-scp process appears down.",
+                              "No recent heartbeat — the dicom-scp process appears down.",
                               as_of=last))
-        elif not cfg.service_enabled and fresh:
-            items.append(item("DICOM SCP service", WARN,
-                              "Service is disabled, but a recent heartbeat was received.",
-                              as_of=st.last_heartbeat_at))
-        else:
-            items.append(item("DICOM SCP service", OK,
-                              "Stopped (service disabled in configuration)."))
     except Exception as e:  # noqa: BLE001
         items.append(item("DICOM SCP service", UNKNOWN, f"Check failed: {e}"))
 
@@ -669,9 +662,8 @@ def probe_configuration():
 
     cfg, _ = DicomServerConfig.objects.get_or_create(pk=1)
     items.append(item("DICOM server config",
-                      OK if cfg.service_enabled else WARN,
-                      f"service_enabled={cfg.service_enabled}, AE={cfg.ae_title}, port={cfg.port}."
-                      + ("" if cfg.service_enabled else " The service is disabled — inbound C-STORE is refused.")))
+                      OK,
+                      f"AE={cfg.ae_title}, port={cfg.port}."))
 
     try:
         int(os.getenv("DICOM_JOB_RETENTION_DAYS", "90"))

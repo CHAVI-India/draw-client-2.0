@@ -172,12 +172,12 @@ The settings that matter on setup:
 - **Network Configuration** — **AE Title** (max 16 chars, e.g. `DRAW_SCP`),
   **Host** (`0.0.0.0`), **Port** (default 11112 — must match the compose
   port mapping).
-- **service_enabled** — the listener stays *stopped* on a fresh install
-  until this is switched on; the service then starts automatically (no
-  restart buttons in the UI).
 - **DIMSE Services** — which of C-ECHO / C-STORE / C-FIND / C-MOVE / C-GET
   are enabled (C-MOVE additionally needs the `extra_hosts` entries from
   Step 4 and the remote node registered for incoming C-STORE).
+
+  The `dicom-scp` container starts its listener immediately once it is up —
+  there is no separate enable switch.
 - **Security & Access Control** — **Require Calling AE Validation** so only
   registered AE titles can connect; register each modality/PACS as a
   **Remote DICOM Node** (host:port, in/out AE titles, capabilities) and use
@@ -196,9 +196,9 @@ restart is needed.
 
 **Q: The web app is up but the DICOM port is refused.**
 A: Check `docker compose ps` for `dicom-scp` (it requires `db`, `memcached`
-and `rabbitmq`), then confirm **service_enabled** is on in the DICOM
-configuration — a fresh install does not start the listener until it is
-enabled.
+and `rabbitmq`) — if the container is down, start it with
+`docker compose up -d dicom-scp`; its listener binds the port as soon as
+the process is up.
 
 **Q: A modality cannot push (C-STORE) or C-ECHO fails.**
 A: In order: (1) the modality's *calling* AE title is registered under

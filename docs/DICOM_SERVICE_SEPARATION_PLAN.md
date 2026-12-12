@@ -172,7 +172,7 @@ systemd unit — §4.12; dev: a terminal). Long-running foreground process:
      - `DicomConnectionTest` row (§4.6) → `test_connection()`.
   3. Update job rows in the DB as progress happens (existing fields); UI polls.
 - **Config refresh** — periodic `DicomServerConfig` reload (existing `refresh_config()`);
-  if `service_enabled` is toggled off, stop the listener; if the port/AE changed, restart it.
+  if the port/AE/host changed, restart the listener.
 - **Heartbeat** — update `DicomServiceStatus` (last heartbeat timestamp, active
   connections) every ~30 s so the web dashboard shows accurate liveness of the separate
   process (replaces the in-process "is the thread alive?" check).

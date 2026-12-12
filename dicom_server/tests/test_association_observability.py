@@ -172,8 +172,9 @@ class PynetdicomLogLevelWiringTest(TestCase):
             self._original_ours)
 
     def test_initialize_applies_level_to_pynetdicom(self):
-        DicomServerConfig.objects.create(
-            pk=1, ae_title='TEST_SCP', logging_level='DEBUG')
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'TEST_SCP',
+                            'logging_level': 'DEBUG'})
         svc = DicomSCPService()
         self.assertTrue(svc.initialize())
         self.assertEqual(logging.getLogger('pynetdicom').level, logging.DEBUG)
@@ -181,8 +182,9 @@ class PynetdicomLogLevelWiringTest(TestCase):
             'dicom_server.dicom_scp_service').level, logging.DEBUG)
 
     def test_refresh_config_applies_new_level(self):
-        cfg = DicomServerConfig.objects.create(
-            pk=1, ae_title='TEST_SCP', logging_level='INFO')
+        cfg = DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'TEST_SCP',
+                            'logging_level': 'INFO'})[0]
         svc = DicomSCPService()
         self.assertTrue(svc.initialize())
         self.assertEqual(logging.getLogger('pynetdicom').level, logging.INFO)

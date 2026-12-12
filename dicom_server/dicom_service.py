@@ -84,7 +84,6 @@ class ScpListener:
     def __init__(self):
         self.service = get_service_instance()
         self.config_signature = None
-        self.enabled = False  # current config state (service_enabled)
 
     def _config(self):
         try:
@@ -178,23 +177,15 @@ class ScpListener:
             logger.exception("Error stopping DICOM SCP listener")
 
     def boot(self):
-        """Start-up: honour the config and start the listener if enabled."""
+        """Start the SCP listener and report whether it is alive."""
         self.sync_with_config()
-        if self.enabled and not self.alive():
-            return False
-        if not self.enabled:
-            logger.warning(
-                "service_enabled is off in config — running without a SCP "
-                "listener (poller stays active; enabling it in config will "
-                "start the listener)"
-            )
-        return True
+        return self.alive()
 
     def sync_with_config(self):
         """
         Watch the config row:
-        * service_enabled off  -> stop the listener (poller keeps running)
         * AE title / host / port changed -> restart the listener
+        * listener not alive -> (re)start it
         """
         cfg = self._config()
         if cfg is None:
@@ -205,18 +196,7 @@ class ScpListener:
                 )
             return
 
-        self.enabled = cfg.service_enabled
         signature = self._signature(cfg)
-        if not self.enabled:
-            # Record the signature so the periodic sync does not mistake the
-            # deliberately-stopped listener for a config drift and keep
-            # attempting to (re)start it while the service is disabled.
-            self.config_signature = signature
-            if self.alive():
-                logger.warning("service_enabled is off in config — stopping SCP listener")
-                self.stop()
-            return
-
         if self.alive() and signature != self.config_signature:
             logger.warning(
                 "SCP configuration changed (ae_title/host/port %s -> %s) — "
@@ -379,9 +359,9 @@ def _run_self_test(row, worker_id):
 
     C-STOREs a tiny synthetic object to ``127.0.0.1:cfg.port`` (Called AE =
     ``cfg.ae_title``), records the outcome on the job row, then best-effort
-    removes the synthetic study. If the service is disabled or the listener
-    is down, the association/C-STORE fails and the row is marked failed —
-    which is exactly the signal the System Check surfaces.
+    removes the synthetic study. If the listener is down, the
+    association/C-STORE fails and the row is marked failed — which is
+    exactly the signal the System Check surfaces.
     """
     from dicom_server import liveness
     from dicom_handler.models import SystemConfiguration
@@ -650,10 +630,10 @@ def main():
     last_stale_check = time.time()
     last_config_check = 0.0
     while not stop_event.is_set():
-        # Only a *crashed* listener is fatal: when the config has the
-        # service disabled, a stopped listener is the expected state and
-        # the process stays up (poller active) until it is re-enabled.
-        if listener.enabled and not listener.alive():
+        # A *crashed* listener is always fatal: the service is a standalone
+        # process and its SCP listener must stay up, so a dead listener
+        # thread means the process should exit non-zero for the supervisor.
+        if not listener.alive():
             logger.critical(
                 "SCP listener thread died — exiting non-zero so the "
                 "supervisor restarts this process."

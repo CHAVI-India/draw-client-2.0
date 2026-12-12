@@ -108,10 +108,11 @@ class LivenessPollerRunnerTC(LivenessSelfTestTC):
         from dicom_server.dicom_service import _run_self_test
         from dicom_server.models import DicomServerConfig, DicomSelfTest
 
-        cfg = DicomServerConfig.objects.create(
-            pk=1, ae_title="TEST_SCP", port=self.port,
-            service_enabled=True, dimse_timeout=5,
-        )
+        cfg = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={"ae_title": "TEST_SCP", "port": self.port,
+                      "dimse_timeout": 5},
+        )[0]
         row = DicomSelfTest.objects.create()
         self.assertEqual(row.status, "pending")
 
@@ -129,9 +130,9 @@ class LivenessPollerRunnerTC(LivenessSelfTestTC):
         from dicom_server.dicom_service import _run_self_test
         from dicom_server.models import DicomServerConfig, DicomSelfTest
 
-        DicomServerConfig.objects.create(
-            pk=1, ae_title="TEST_SCP", port=_free_port(),
-            service_enabled=False,
+        DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={"ae_title": "TEST_SCP", "port": _free_port()},
         )
         row = DicomSelfTest.objects.create()
         _run_self_test(row, "w1")
@@ -146,7 +147,8 @@ class LivenessRunViewTC(TestCase):
         from dicom_server.models import (RemoteDicomNode, DicomSelfTest,
                                         DicomConnectionTest, DicomServerConfig)
 
-        DicomServerConfig.objects.create(pk=1, ae_title="TEST_SCP", port=11112)
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={"ae_title": "TEST_SCP", "port": 11112})
         node = RemoteDicomNode.objects.create(
             name="remote1", host="10.0.0.5", port=104,
             outgoing_ae_title="REMOTE_AE", allow_incoming=False,
@@ -198,8 +200,11 @@ class LivenessLoopbackExemptionTC(TestCase):
 
     def setUp(self):
         self.svc = DicomSCPService()
-        self.svc.config = DicomServerConfig.objects.create(
-            pk=1, ae_title="DRAW_SCP", require_calling_ae_validation=True)
+        self.svc.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={"ae_title": "DRAW_SCP",
+                      "require_calling_ae_validation": True},
+        )[0]
         # No RemoteDicomNode rows at all: every AE would be rejected
         # without the loopback exemption.
 
@@ -250,8 +255,11 @@ class LivenessValidatingScpTC(TestCase):
             return 0x0000
 
         svc = DicomSCPService()
-        svc.config = DicomServerConfig.objects.create(
-            pk=1, ae_title="DRAW_SCP", require_calling_ae_validation=True)
+        svc.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={"ae_title": "DRAW_SCP",
+                      "require_calling_ae_validation": True},
+        )[0]
         svc._log_transaction = lambda *a, **kw: None  # no Celery in tests
 
         ae = AE(ae_title="DRAW_SCP")

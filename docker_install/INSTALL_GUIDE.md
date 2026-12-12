@@ -229,10 +229,11 @@ After the stack is up, do the site configuration in the web UI:
    base URL, client ID, and bearer/refresh tokens, and confirm the **DICOM
    folder** points at the datastore (default `/app/datastore` for Docker
    installs).
-2. **Configuration → DICOM Configuration** — set the AE title, host, port,
-   storage structure, and enable **service_enabled** so the DICOM listener
-   actually starts accepting C-STORE/C-ECHO. Register your modalities/PACS as
-   **Remote DICOM Nodes** (AE titles, directions, capabilities).
+2. **Configuration → DICOM Configuration** — set the AE title, host, port
+   and storage structure. Register your modalities/PACS as
+   **Remote DICOM Nodes** (AE titles, directions, capabilities). The
+   `dicom-scp` container's listener accepts C-STORE/C-ECHO as soon as the
+   container is up.
 
 Both pages are covered in the Help Center: *System configuration*
 (`/help/how-to/system-configuration/`) and *Configure the DICOM server*

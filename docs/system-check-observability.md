@@ -96,7 +96,7 @@ rows (especially `dicom-export` and `dicom-import`).
 | Model (app) | Fields that answer "is it healthy / when did it last run?" |
 |---|---|
 | `DicomServiceStatus` (dicom_server) | `is_running`, `last_heartbeat_at` (fresh ≤ 300s; 30s cadence), `total_files_received`, `last_file_received_at`, `total_errors`, `active_connections` |
-| `DicomServerConfig` (dicom_server) | `service_enabled`, `cached_storage_usage_bytes`, `cached_storage_last_updated`, `max_storage_size_gb` (informational), `ae_title`/`port` |
+| `DicomServerConfig` (dicom_server) | `cached_storage_usage_bytes`, `cached_storage_last_updated`, `max_storage_size_gb` (informational), `ae_title`/`port` |
 | `RemoteDicomNode` (dicom_server) | `allow_incoming`, `last_incoming_connection`, C-MOVE/C-GET/C-FIND flags, host/port |
 | `DicomQuery` / `DicomRetrieveJob` / `DicomPushJob` / `DicomConnectionTest` (dicom_server) | status + timestamps; detect stuck pending/in-progress rows vs. the 1800s stale-claim window |
 | `SystemConfiguration` (dicom_handler) | `draw_base_url` + endpoints, token validity (`draw_bearer_token_validaty` vs now), `folder_configuration` exists?, `data_pull_start_datetime`, task1 checkpoint fields |
@@ -228,7 +228,7 @@ registered` or worker liveness); last ran = newest `TaskResult` per task name:
 7. **Spatial overlap** — pending comparisons, last bulk run, errors.
 8. **Configuration** — `SystemConfiguration` completeness (URLs, endpoints,
    tokens, datastore path exists & writable, pull-start date),
-   `DicomServerConfig` (service_enabled matches actual process, port),
+   `DicomServerConfig` (port/AE title),
    env vars (`DICOM_JOB_RETENTION_DAYS`, QR poller tuning), beat schedule diff.
 9. **History** — per-task last N runs from `TaskResult`; chain execution log
    (once G2 implemented) as a richer view.

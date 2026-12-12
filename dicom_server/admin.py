@@ -15,9 +15,6 @@ from .models import (
 @admin.register(DicomServerConfig)
 class DicomServerConfigAdmin(admin.ModelAdmin):
     fieldsets = (
-        ('Service Status', {
-            'fields': ('service_enabled',)
-        }),
         ('Network Configuration', {
             'fields': ('ae_title', 'host', 'port', 'max_associations', 'max_pdu_size')
         }),

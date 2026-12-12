@@ -20,11 +20,14 @@ class DicomSCPServiceTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            ae_title='TEST_SCP',
-            host='127.0.0.1',
-            port=11113  # Use different port to avoid conflicts
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'ae_title': 'TEST_SCP',
+                'host': '127.0.0.1',
+                'port': 11113  # Use different port to avoid conflicts
+            }
+        )[0]
     
     def test_service_initialization(self):
         """Test service initializes correctly."""
@@ -105,7 +108,7 @@ class ServiceManagerTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_cleanup_stale_status(self):
         """Test cleanup of stale status entries."""
@@ -145,12 +148,14 @@ class StorageCleanupTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            enable_storage_cleanup=True,
-            storage_retention_days=30,
-            max_storage_size_gb=1
-        )
-    
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'enable_storage_cleanup': True,
+                'storage_retention_days': 30,
+                'max_storage_size_gb': 1
+            }
+        )[0]
     def test_get_storage_usage(self):
         """Test getting storage usage."""
         import os
@@ -200,7 +205,7 @@ class HandlerTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_c_store_handler_import(self):
         """Test C-STORE handler can be imported."""

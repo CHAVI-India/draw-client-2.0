@@ -30,7 +30,7 @@ class DicomServerConfigTestCase(TestCase):
     
     def test_create_default_config(self):
         """Test creating config with default values."""
-        config = DicomServerConfig.objects.create()
+        config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
         
         self.assertEqual(config.ae_title, 'DRAW_SCP')
         self.assertEqual(config.host, '0.0.0.0')
@@ -41,7 +41,7 @@ class DicomServerConfigTestCase(TestCase):
     
     def test_ae_title_validation(self):
         """Test AE title validation (max 16 chars, uppercase)."""
-        config = DicomServerConfig.objects.create()
+        config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
         
         # Valid AE title
         config.ae_title = 'TEST_SCP'
@@ -55,7 +55,7 @@ class DicomServerConfigTestCase(TestCase):
     def test_port_validation(self):
         """Test port number validation (model range is 1-65535 since 8f795ad;
         this test previously assumed the old 1024 minimum)."""
-        config = DicomServerConfig.objects.create()
+        config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
         
         # Valid port
         config.port = 11112
@@ -77,7 +77,7 @@ class DicomServerConfigTestCase(TestCase):
     
     def test_storage_usage_calculation(self):
         """Test storage usage calculation."""
-        config = DicomServerConfig.objects.create()
+        config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
         
         # Should return 0 or actual usage
         usage = config.storage_usage_gb
@@ -86,7 +86,7 @@ class DicomServerConfigTestCase(TestCase):
     
     def test_singleton_pattern(self):
         """Test that only one config instance can exist."""
-        config1 = DicomServerConfig.objects.create()
+        config1 = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
         
         # Attempting to create another should raise validation error
         with self.assertRaises(Exception):

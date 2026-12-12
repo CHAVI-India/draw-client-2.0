@@ -610,7 +610,8 @@ class PushContextNarrowingTest(TestCase):
 
     def test_push_contexts_use_configured_ts(self):
         from dicom_server.cstore_push_service import _required_storage_contexts
-        DicomServerConfig.objects.create(pk=1, ae_title='TS_SCP')
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'TS_SCP'})
         path = self._write_ct()
         contexts = _required_storage_contexts([path])
         self.assertEqual(len(contexts), 1, 'only the CT class of the selection')
@@ -628,6 +629,7 @@ class PushContextNarrowingTest(TestCase):
     def test_push_contexts_fallback_without_config(self):
         from dicom_server.cstore_push_service import _required_storage_contexts
         # No DicomServerConfig row: keep pynetdicom's per-context defaults.
+        DicomServerConfig.objects.filter(pk=1).delete()
         path = self._write_ct()
         contexts = _required_storage_contexts([path])
         self.assertEqual(len(contexts), 1)
@@ -637,7 +639,8 @@ class PushContextNarrowingTest(TestCase):
 
     def test_push_contexts_malformed_selection_unchanged(self):
         from dicom_server.cstore_push_service import _required_storage_contexts
-        DicomServerConfig.objects.create(pk=1, ae_title='TS_SCP')
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'TS_SCP'})
         contexts = _required_storage_contexts(['/nonexistent/file.dcm'])
         self.assertEqual(len(contexts), len(StoragePresentationContexts),
                          'no readable files -> full default list (pre-F12 behaviour)')
@@ -656,7 +659,8 @@ class RequireCalledAetTest(TestCase):
             pk=1, defaults={'folder_configuration': tempfile.mkdtemp()})
 
     def _initialize_ae(self, **overrides):
-        DicomServerConfig.objects.create(pk=1, ae_title='DRAW_SCP', **overrides)
+        DicomServerConfig.objects.update_or_create(
+            pk=1, defaults={'ae_title': 'DRAW_SCP', **overrides})[0]
         svc = DicomSCPService()
         self.assertTrue(svc.initialize())
         return svc.ae

@@ -187,8 +187,10 @@ class TriggerResultShapeLoggingTest(TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        DicomServerConfig.objects.create(
-            ae_title='TEST_SCP', host='127.0.0.1', port=11113)
+        DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={'ae_title': 'TEST_SCP', 'host': '127.0.0.1',
+                      'port': 11113})
 
     def _register(self, sop_uid, series_uid, ae='TEST_AE'):
         path = _make_ct_file(self.temp_dir, sop_uid, series_uid=series_uid)

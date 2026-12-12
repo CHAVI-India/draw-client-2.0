@@ -617,13 +617,18 @@ Runtime statistics and service state.
 - `psutil` - Process management
 - Django models and forms
 
-## Auto-Start Behavior
+## Service Process
 
-If configured:
-1. Service checks for stale status on Django startup
-2. Auto-starts if `service_enabled` and `auto_start` are both True
-3. Runs in background thread
-4. Survives Django reloads (in production with gunicorn)
+The DICOM SCP runs as a standalone process (`python -m dicom_server.dicom_service`),
+supervised by the container runtime / OS (Docker restart policy, systemd, ...).
+
+1. On start it (re)binds the configured port and starts the SCP listener
+2. Runs the outbound Query/Retrieve job poller in-process
+3. Writes a liveness heartbeat (`DicomServiceStatus.last_heartbeat_at`) every 30s
+4. Exits non-zero if the SCP listener dies, so a supervisor restarts it
+
+The web application never starts the service in-process; it only records that
+the standalone process went silent (stale heartbeat) on web-server startup.
 
 ## Docker Deployment
 

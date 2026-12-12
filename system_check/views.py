@@ -44,14 +44,8 @@ def system_check_page(request):
     context = {"data": data}
     # On-demand liveness-test endpoints (button in the page header). The probe
     # itself stays read-only; these URLs only let the button *trigger* a run.
-    # The local C-STORE self-test only makes sense when the service (listener)
-    # is enabled, so the button is gated on that.
-    from dicom_server.models import DicomServerConfig
-    try:
-        cfg = DicomServerConfig.objects.filter(pk=1).first()
-        context["dicom_service_enabled"] = bool(cfg and cfg.service_enabled)
-    except Exception:  # noqa: BLE001
-        context["dicom_service_enabled"] = False
+    # The DICOM service runs standalone (its SCP listener is always on), so
+    # the button only needs the URL to exist.
     try:
         context["liveness_run_url"] = reverse("dicom_server:liveness_test_run")
         context["selftest_status_base"] = reverse(

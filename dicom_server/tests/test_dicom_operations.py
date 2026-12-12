@@ -214,10 +214,13 @@ class DicomFileStorageTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create(
-            storage_structure='series',
-            file_naming_convention='sop_uid'
-        )
+        self.config = DicomServerConfig.objects.update_or_create(
+            pk=1,
+            defaults={
+                'storage_structure': 'series',
+                'file_naming_convention': 'sop_uid'
+            }
+        )[0]
     
     def test_storage_structure_flat(self):
         """Test flat storage structure."""
@@ -258,7 +261,7 @@ class DicomTransactionLoggingTestCase(TestCase):
         self.system_config = SystemConfiguration.objects.create(
             folder_configuration=self.temp_dir
         )
-        self.config = DicomServerConfig.objects.create()
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={})[0]
     
     def test_log_c_store_transaction(self):
         """Test logging C-STORE transaction."""

@@ -141,7 +141,6 @@ def get_service_status():
         
         status_info = {
             'is_running': is_running,
-            'is_enabled': config.service_enabled,
             'ae_title': config.ae_title,
             'host': config.host,
             'port': config.port,
@@ -167,38 +166,6 @@ def get_service_status():
             'is_running': False,
             'error': str(e)
         }
-
-
-def auto_start_service():
-    """
-    Auto-start the DICOM service if configured to do so.
-    This should be called during Django startup.
-    
-    Returns:
-        bool: True if service was started, False otherwise
-    """
-    try:
-        config = DicomServerConfig.objects.get(pk=1)
-        
-        if config.service_enabled and config.auto_start:
-            logger.info("Auto-starting DICOM service...")
-            success, message = start_service()
-            
-            if success:
-                logger.info(f"DICOM service auto-started: {message}")
-                return True
-            else:
-                logger.warning(f"Failed to auto-start DICOM service: {message}")
-                return False
-        
-        return False
-        
-    except DicomServerConfig.DoesNotExist:
-        logger.warning("DICOM server configuration not found. Cannot auto-start service.")
-        return False
-    except Exception as e:
-        logger.error(f"Error during auto-start: {str(e)}")
-        return False
 
 
 def cleanup_stale_status():

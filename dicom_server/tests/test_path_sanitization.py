@@ -81,7 +81,7 @@ class StoragePathTraversalTests(TestCase):
         self.temp_dir = tempfile.mkdtemp()
         self.addCleanup(self._cleanup_temp)
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(ae_title='TEST_SCP')
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={'ae_title': 'TEST_SCP'})[0]
 
     def _cleanup_temp(self):
         import shutil
@@ -125,7 +125,7 @@ class FilenameTraversalTests(TestCase):
         self.temp_dir = tempfile.mkdtemp()
         self.addCleanup(self._cleanup_temp)
         SystemConfiguration.objects.create(folder_configuration=self.temp_dir)
-        self.config = DicomServerConfig.objects.create(ae_title='TEST_SCP')
+        self.config = DicomServerConfig.objects.update_or_create(pk=1, defaults={'ae_title': 'TEST_SCP'})[0]
 
     def _cleanup_temp(self):
         import shutil
