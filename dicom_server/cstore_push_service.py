@@ -5,6 +5,7 @@ Provides standalone C-STORE SCU functionality for manual file transfers.
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from pydicom import dcmread
@@ -15,6 +16,33 @@ from dicom_handler.utils.log_masking import mask_sensitive_data
 from dicom_handler.utils.safe_paths import validate_stored_path
 
 logger = logging.getLogger(__name__)
+
+
+def _build_patient_id_transform(remote_node):
+    """
+    Build the node's optional Patient ID transform (compiled once per push).
+
+    Returns a PatientIdTransform, or None when the node has no rule configured.
+    Raises ValueError when a rule is configured but inconsistent/invalid (this
+    is a configuration error, so the whole push is aborted before any
+    association is opened).
+    """
+    from .patient_id_transform import PatientIdTransform
+    pattern = (getattr(remote_node, 'patient_id_pattern', '') or '').strip()
+    replacement = (getattr(remote_node, 'patient_id_replacement', '') or '').strip()
+    if not pattern and not replacement:
+        return None
+    if not pattern:
+        raise ValueError(
+            f"Node '{remote_node.name}' has a Patient ID replacement configured "
+            f"but no pattern."
+        )
+    try:
+        return PatientIdTransform(pattern, replacement)
+    except re.error as exc:
+        raise ValueError(
+            f"Node '{remote_node.name}' has an invalid Patient ID pattern: {exc}"
+        )
 
 
 def _sop_class_uids_for_files(file_paths):
@@ -165,6 +193,23 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job
             _finalize()
             return results
         
+        # Optional per-node Patient ID normalization: every instance C-STOREd
+        # to this node is sent with PatientID rewritten (in memory only — the
+        # local files on disk are never modified). Instances whose Patient ID
+        # does not match the pattern are not sent.
+        try:
+            pid_transform = _build_patient_id_transform(remote_node)
+        except ValueError as exc:
+            results['error_message'] = str(exc)
+            logger.error(str(exc))
+            _finalize()
+            return results
+        if pid_transform is not None:
+            logger.info(
+                f"Patient ID normalization active for {remote_node.name}: "
+                f"pattern '{pid_transform.pattern}' -> '{pid_transform.replacement}'"
+            )
+        
         # Get our AE title
         if not calling_ae_title:
             try:
@@ -229,6 +274,28 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job
                 
                 # Read DICOM file
                 ds = dcmread(file_path)
+                
+                # Apply the node's Patient ID normalization, if configured.
+                # In-memory only: the on-disk file keeps its original ID, so
+                # local references and re-exports are unaffected.
+                if pid_transform is not None:
+                    from .patient_id_transform import PatientIdTransformError
+                    try:
+                        old_pid, new_pid = pid_transform.apply_to_dataset(ds)
+                        logger.info(
+                            f"Patient ID normalized for C-STORE to {remote_node.name}: "
+                            f"'{old_pid}' -> '{new_pid}'"
+                        )
+                    except PatientIdTransformError as exc:
+                        file_result['error'] = str(exc)
+                        results['failed_count'] += 1
+                        results['details'].append(file_result)
+                        logger.warning(
+                            f"Not sending {mask_sensitive_data(file_path, 'file_path')} "
+                            f"to {remote_node.name}: {exc}"
+                        )
+                        _report(failed=1)
+                        continue
                 
                 # Send via C-STORE
                 status = assoc.send_c_store(ds)

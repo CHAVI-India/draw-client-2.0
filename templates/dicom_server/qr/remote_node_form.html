@@ -99,6 +99,43 @@
                             {% endif %}
                             <p class="text-xs text-gray-500 mt-1">Lower numbers indicate higher priority (1 is tried first, then 2, then 3, etc.)</p>
                         </div>
+
+                        <!-- Optional Patient ID normalization -->
+                        <div class="mt-2 pt-4 border-t border-gray-300 space-y-4">
+                            <div>
+                                <h3 class="text-sm font-semibold text-gray-800">Patient ID Normalization (Optional)</h3>
+                                <p class="text-xs text-gray-500 mt-1">
+                                    If this node expects Patient IDs in a different format (e.g. Varian),
+                                    every file C-STOREd to this node (images and RT Structure files alike)
+                                    is sent with its Patient ID rewritten using the rule below.
+                                    Files stored locally are never modified. Both fields must be set together,
+                                    or both left empty.
+                                </p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">Pattern (regular expression)</label>
+                                {{ form.patient_id_pattern }}
+                                {% if form.patient_id_pattern.errors %}
+                                    <p class="text-red-600 text-sm mt-1">{{ form.patient_id_pattern.errors.0 }}</p>
+                                {% endif %}
+                                <p class="text-xs text-gray-500 mt-1">Must fully match the source Patient ID. Capture groups can be reused in the replacement. Example: <code class="font-mono">MR/(\d{2})/(\d+)</code> matches <code class="font-mono">MR/07/1234567</code>.</p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">Replacement</label>
+                                {{ form.patient_id_replacement }}
+                                {% if form.patient_id_replacement.errors %}
+                                    <p class="text-red-600 text-sm mt-1">{{ form.patient_id_replacement.errors.0 }}</p>
+                                {% endif %}
+                                <p class="text-xs text-gray-500 mt-1">Reference capture groups with <code class="font-mono">\1</code>, <code class="font-mono">\2</code>, ... Example: <code class="font-mono">\1_\2</code> rewrites <code class="font-mono">MR/07/1234567</code> to <code class="font-mono">07_1234567</code>.</p>
+                            </div>
+                            <div class="bg-gray-50 border border-gray-200 rounded p-3">
+                                <label class="block text-xs font-medium text-gray-600 mb-1">Preview</label>
+                                <input type="text" id="pidSampleInput" placeholder="Enter a sample Patient ID, e.g. MR/07/1234567"
+                                       class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                                <p id="pidPreviewOut" class="text-xs text-gray-700 mt-2 font-mono"></p>
+                                <p class="text-xs text-gray-400 mt-1">Preview only — the server applies Python regex semantics when sending.</p>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -277,6 +314,15 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!isInitialLoad) {
                 primaryCheckbox.checked = false;
                 fallbackCheckbox.checked = false;
+                // Clear the Patient ID normalization rule too, so a hidden
+                // (stale) rule cannot keep rewriting IDs on a node that is
+                // no longer an export destination.
+                const pidPattern = document.getElementById('id_patient_id_pattern');
+                const pidReplacement = document.getElementById('id_patient_id_replacement');
+                if (pidPattern) pidPattern.value = '';
+                if (pidReplacement) pidReplacement.value = '';
+                const pidPreview = document.getElementById('pidPreviewOut');
+                if (pidPreview) pidPreview.textContent = '';
             }
             priorityField.style.display = 'none';
             return; // Don't process further if master is unchecked
@@ -337,6 +383,65 @@ document.addEventListener('DOMContentLoaded', function() {
     fallbackCheckbox.addEventListener('change', function() {
         updateExportDestinationUI(false);
     });
+
+    // Patient ID normalization preview: translate the Python-style replacement
+    // template (\1, \2, ...) into JavaScript replace syntax ($1, $2, ...) and
+    // apply the pattern as a full-string match, mirroring the server's
+    // re.fullmatch(...).expand(...) semantics.
+    const pidSampleInput = document.getElementById('pidSampleInput');
+    const pidPatternInput = document.getElementById('id_patient_id_pattern');
+    const pidReplacementInput = document.getElementById('id_patient_id_replacement');
+    const pidPreviewOut = document.getElementById('pidPreviewOut');
+    if (pidSampleInput && pidPreviewOut) {
+        function pyReplacementToJs(py) {
+            // \\ (literal backslash) -> placeholder, then \N -> $N, then restore
+            return py
+                .replace(/\\\\/g, '\u0000')
+                .replace(/\\(\d)/g, '$$1')
+                .replace(/\u0000/g, '\\');
+        }
+        function updatePidPreview() {
+            const pattern = pidPatternInput ? pidPatternInput.value : '';
+            const replacement = pidReplacementInput ? pidReplacementInput.value : '';
+            const sample = (pidSampleInput.value || '').trim();
+            if (!pattern && !replacement) {
+                pidPreviewOut.textContent = 'No rule set — Patient IDs are sent unchanged.';
+                return;
+            }
+            if (!pattern || !replacement) {
+                pidPreviewOut.textContent = 'Both the pattern and the replacement must be set together.';
+                return;
+            }
+            if (!sample) {
+                pidPreviewOut.textContent = 'Enter a sample Patient ID to preview the transformation.';
+                return;
+            }
+            try {
+                const re = new RegExp('^(?:' + pattern + ')$');
+                const m = sample.match(re);
+                if (!m) {
+                    pidPreviewOut.textContent = 'No match — this sample would be rejected (the pattern must fully match the Patient ID).';
+                    return;
+                }
+                const out = sample.replace(re, pyReplacementToJs(replacement));
+                if (!out) {
+                    pidPreviewOut.textContent = 'Result is empty — a Patient ID must not be rewritten to nothing.';
+                    return;
+                }
+                if (out.length > 64) {
+                    pidPreviewOut.textContent = 'Result "' + out + '" is ' + out.length + ' characters — Patient ID is limited to 64.';
+                    return;
+                }
+                pidPreviewOut.textContent = sample + '  ->  ' + out;
+            } catch (e) {
+                pidPreviewOut.textContent = 'Invalid regular expression: ' + e.message;
+            }
+        }
+        pidSampleInput.addEventListener('input', updatePidPreview);
+        if (pidPatternInput) pidPatternInput.addEventListener('input', updatePidPreview);
+        if (pidReplacementInput) pidReplacementInput.addEventListener('input', updatePidPreview);
+        updatePidPreview();
+    }
 
     // F15: live C-MOVE reverse-direction warning. Initial visibility is set
     // server-side (form.cmove_reverse_incomplete); keep it in sync as the

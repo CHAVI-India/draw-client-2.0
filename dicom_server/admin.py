@@ -202,11 +202,15 @@ class RemoteDicomNodeAdmin(admin.ModelAdmin):
         }),
         ('Export Destination Configuration', {
             'fields': ('is_export_destination', 'is_primary_export_destination', 
-                      'is_fallback_export_destination', 'fallback_export_destination_priority'),
+                      'is_fallback_export_destination', 'fallback_export_destination_priority',
+                      'patient_id_pattern', 'patient_id_replacement'),
             'description': 'Configure this node as an export destination for RT Structure files. '
                           'Check "is_export_destination" first, then select either primary or fallback. '
                           'A primary destination must exist before configuring fallback destinations. '
-                          'Lower priority numbers indicate higher priority (1 = highest priority).'
+                          'Lower priority numbers indicate higher priority (1 = highest priority). '
+                          'Optionally configure a regex Patient ID normalization rule: every instance '
+                          'C-STOREd to this node is then sent with its Patient ID rewritten (in memory '
+                          'only; local files are never modified).'
         }),
         ('Connection Settings', {
             'fields': ('timeout', 'max_pdu_size', 'move_destination_ae')

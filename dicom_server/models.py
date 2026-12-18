@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.utils import timezone
 import os
+import re
 import uuid
 
 from pydicom.uid import (
@@ -1019,6 +1020,28 @@ class RemoteDicomNode(models.Model):
         help_text = "If this is a fallback export destinaton, then select the priority. A lower number indicates a higher priority for the fallback export destination choice."
     )
 
+    # Optional outgoing Patient ID normalization (applied to every instance
+    # C-STOREd to this node — images and RTSTRUCT alike — in memory only;
+    # local files are never rewritten). See dicom_server/patient_id_transform.py.
+    patient_id_pattern = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Optional regular expression that must match the source Patient ID. "
+                  "Capture groups can be reused in the replacement (e.g. 'MR/(\\d{2})/(\\d+)'). "
+                  "If set, every instance C-STOREd to this node is sent with the Patient ID rewritten; "
+                  "instances whose Patient ID does not match are not sent."
+    )
+    patient_id_replacement = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Replacement template applied to matching Patient IDs, using backreferences to the "
+                  "pattern's capture groups (e.g. '\\1_\\2'). "
+                  "Example: pattern 'MR/(\\d{2})/(\\d+)' with replacement '\\1_\\2' rewrites "
+                  "'MR/07/1234567' to '07_1234567'."
+    )
+
     # Metadata
     description = models.TextField(
         blank=True,
@@ -1125,6 +1148,35 @@ class RemoteDicomNode(models.Model):
         # The export pipeline (_get_export_destination_nodes) handles the no-primary
         # case gracefully, falling back to configured fallback destinations.
         
+        # Constraint: the optional Patient ID normalization pair is either
+        # fully configured or fully empty, and the pattern must compile.
+        from .patient_id_transform import validate_replacement
+        pattern = (self.patient_id_pattern or '').strip()
+        replacement = (self.patient_id_replacement or '').strip()
+        if bool(pattern) != bool(replacement):
+            raise ValidationError({
+                'patient_id_pattern': (
+                    'The Patient ID pattern and replacement must both be provided '
+                    'or both left empty.'
+                ),
+                'patient_id_replacement': (
+                    'The Patient ID pattern and replacement must both be provided '
+                    'or both left empty.'
+                ),
+            })
+        if pattern:
+            try:
+                compiled_pattern = re.compile(pattern)
+            except re.error as exc:
+                raise ValidationError({
+                    'patient_id_pattern': f'Invalid regular expression: {exc}'
+                })
+            replacement_error = validate_replacement(compiled_pattern, replacement)
+            if replacement_error:
+                raise ValidationError({
+                    'patient_id_replacement': replacement_error
+                })
+
         # Constraint 3: If it is a fallback export destination, priority must be set
         if self.is_fallback_export_destination and self.fallback_export_destination_priority is None:
             raise ValidationError({

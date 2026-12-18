@@ -113,6 +113,8 @@ class RemoteDicomNodeForm(forms.ModelForm):
             'is_primary_export_destination',
             'is_fallback_export_destination',
             'fallback_export_destination_priority',
+            'patient_id_pattern',
+            'patient_id_replacement',
             'is_active',
         ]
         widgets = {
@@ -160,6 +162,14 @@ class RemoteDicomNodeForm(forms.ModelForm):
                 'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent',
                 'placeholder': 'Leave empty to use default'
             }),
+            'patient_id_pattern': forms.TextInput(attrs={
+                'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm',
+                'placeholder': 'e.g. MR/(\\d{2})/(\\d+)',
+            }),
+            'patient_id_replacement': forms.TextInput(attrs={
+                'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm',
+                'placeholder': 'e.g. \\1_\\2',
+            }),
             'fallback_export_destination_priority': forms.NumberInput(attrs={
                 'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent',
                 'placeholder': '1 (lower = higher priority)',
@@ -194,8 +204,20 @@ class RemoteDicomNodeForm(forms.ModelForm):
             'is_primary_export_destination': 'Mark this node as the primary export destination for RT Structure files.',
             'is_fallback_export_destination': 'Mark this node as a fallback export destination. A primary destination must be configured first.',
             'fallback_export_destination_priority': 'Priority for fallback destinations (1 = highest priority, 2 = second, etc.). Required for fallback destinations.',
+            'patient_id_pattern': 'Optional regular expression that must fully match the source Patient ID. Leave empty to send Patient IDs unchanged.',
+            'patient_id_replacement': 'Replacement template for matching Patient IDs, using backreferences (\\1, \\2, ...) to the pattern capture groups.',
             'timeout': 'Connection timeout in seconds. Lower values enable faster failover for fallback destinations.',
         }
+    
+    def clean_patient_id_pattern(self):
+        """Strip surrounding whitespace from the pattern."""
+        pattern = self.cleaned_data.get('patient_id_pattern', '') or ''
+        return pattern.strip()
+    
+    def clean_patient_id_replacement(self):
+        """Strip surrounding whitespace from the replacement template."""
+        replacement = self.cleaned_data.get('patient_id_replacement', '') or ''
+        return replacement.strip()
     
     def clean_incoming_ae_title(self):
         """Clean and normalize incoming AE Title."""
@@ -226,3 +248,19 @@ class RemoteDicomNodeForm(forms.ModelForm):
         if ae_title:
             ae_title = ae_title.strip().upper()
         return ae_title
+    
+    def clean(self):
+        """
+        Cross-field validation for the optional Patient ID normalization:
+        the pattern and the replacement must be provided together (the model
+        clean() also validates the regex itself, which runs after this).
+        """
+        super().clean()
+        pattern = (self.cleaned_data.get('patient_id_pattern') or '').strip()
+        replacement = (self.cleaned_data.get('patient_id_replacement') or '').strip()
+        if bool(pattern) != bool(replacement):
+            from django.core.exceptions import ValidationError
+            self.add_error('patient_id_pattern',
+                           'The Patient ID pattern and replacement must both be provided or both left empty.')
+            self.add_error('patient_id_replacement',
+                           'The Patient ID pattern and replacement must both be provided or both left empty.')
