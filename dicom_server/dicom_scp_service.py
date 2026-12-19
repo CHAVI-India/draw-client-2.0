@@ -93,6 +93,12 @@ class DicomSCPService:
             self.ae.network_timeout = self.config.network_timeout
             self.ae.acse_timeout = self.config.acse_timeout
             self.ae.dimse_timeout = self.config.dimse_timeout
+            # pynetdicom 3.x defaults connection_timeout to None (no TCP
+            # connect timeout). Without this, a C-MOVE push to an
+            # unreachable destination hangs the handler thread forever and
+            # the mover never gets any C-MOVE response. With it, the push
+            # fails fast and pynetdicom answers 0xA801.
+            self.ae.connection_timeout = self.config.connection_timeout
             self.ae.maximum_associations = self.config.max_associations
             
             # Strict PS3.8 §9.1 called-AE checking (config flag, default

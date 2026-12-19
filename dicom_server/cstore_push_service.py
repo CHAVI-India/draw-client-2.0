@@ -231,6 +231,9 @@ def send_dicom_files_to_node(remote_node, file_paths, calling_ae_title=None, job
         ae.network_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
         ae.acse_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
         ae.dimse_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
+        # No TCP connect timeout by default in pynetdicom -> fail fast on
+        # unreachable destinations instead of hanging the push indefinitely.
+        ae.connection_timeout = 15
         
         logger.debug(f"Using timeout: {ae.network_timeout} seconds for {remote_node.name}")
         
@@ -523,6 +526,9 @@ def test_cstore_connection(remote_node, calling_ae_title=None):
         ae.network_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
         ae.acse_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
         ae.dimse_timeout = remote_node.timeout if hasattr(remote_node, 'timeout') and remote_node.timeout else 30
+        # No TCP connect timeout by default in pynetdicom -> fail fast on
+        # unreachable destinations instead of hanging the push indefinitely.
+        ae.connection_timeout = 15
         
         # Attempt association
         assoc = ae.associate(

@@ -3,8 +3,10 @@ C-MOVE handler for DICOM retrieve operations.
 Allows remote systems to retrieve DICOM files from this SCP.
 """
 
+import ipaddress
 import logging
 import os
+import socket
 from pathlib import Path
 
 from pydicom import dcmread
@@ -71,6 +73,13 @@ def handle_c_move(service, event):
         # (Refused: Move Destination unknown) itself.
         yield (None, None)
         return
+    
+    # The C-MOVE Move Destination parameter carries only an AE title, never
+    # an address. In multi-workstation setups (e.g. Varian DCIE) the C-STORE
+    # listener is on the workstation that sent THIS C-MOVE, not on the node's
+    # static configured host — prefer the requestor's address when it is a
+    # usable remote IP, otherwise fall back to the configured host.
+    dest_config['host'] = _resolve_push_host(dest_config, remote_ip)
     
     try:
         # Determine query level
@@ -327,6 +336,84 @@ def _search_dicom_storage(service, query_ds, query_level):
         return []
 
 
+
+
+def _resolve_push_host(dest_config, requestor_address):
+    """
+    Determine the host to push C-STORE sub-operations to for a C-MOVE.
+    
+    The C-MOVE Move Destination only identifies the destination by AE title;
+    the address must be resolved by the SCP. For multi-workstation systems
+    (e.g. Varian DCIE) each workstation runs its own C-STORE listener, so the
+    correct target is the workstation that sent the C-MOVE — the source address
+    of the C-MOVE association. The statically configured node host is kept as
+    the fallback for single-host setups (where it usually equals the requestor
+    address anyway) and when the requestor address is not a usable remote IP
+    (e.g. the association reached us through a proxy/SNAT gateway, where the
+    source address is the gateway rather than the true originator).
+    
+    Args:
+        dest_config: dict with 'host'/'port' from the node configuration
+        requestor_address: source IP (str) of the C-MOVE association
+    
+    Returns:
+        str: host to push to
+    """
+    configured = str(dest_config['host'])
+    raw = str(requestor_address or '').strip()
+    
+    if not raw or raw.lower() == configured.lower():
+        return configured
+    
+    try:
+        ip = ipaddress.ip_address(raw)
+    except ValueError:
+        logger.warning(
+            f"C-MOVE: requestor address '{raw}' is not a valid IP; "
+            f"pushing to configured host {configured}"
+        )
+        return configured
+    
+    # Non-routable or local addresses mean the true workstation address is not
+    # visible (loopback, 0.0.0.0, 169.254/16 link-local, multicast).
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local:
+        logger.warning(
+            f"C-MOVE: requestor address {raw} is not a usable remote address "
+            f"(possibly NAT/proxied); pushing to configured host {configured}"
+        )
+        return configured
+    
+    # If this address is one of our own (connection originated inside our own
+    # network/host), pushing back to it cannot be the intended destination.
+    local_ip = _local_source_ip(raw, dest_config['port'])
+    if local_ip and local_ip == raw:
+        logger.warning(
+            f"C-MOVE: requestor address {raw} is our own address; "
+            f"pushing to configured host {configured}"
+        )
+        return configured
+    
+    logger.info(
+        f"C-MOVE: pushing to C-MOVE originator {raw}:{dest_config['port']} "
+        f"(configured node host {configured} overridden)"
+    )
+    return raw
+
+
+def _local_source_ip(dest_ip, dest_port):
+    """
+    Return the local IP this host would use to reach dest_ip:dest_port,
+    or None if no route exists. Uses a UDP connect (no packets are sent).
+    """
+    family = socket.AF_INET6 if ':' in str(dest_ip) else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        sock.connect((str(dest_ip), int(dest_port)))
+        return sock.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        sock.close()
 
 
 def _get_destination_config(service, ae_title):

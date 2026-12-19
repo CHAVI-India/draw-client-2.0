@@ -81,11 +81,17 @@ class DicomQueryRetrieveService:
             # Get our local AE title from config
             config = DicomServerConfig.objects.get(pk=1)
             ae_title = config.ae_title
+            connection_timeout = config.connection_timeout
         except DicomServerConfig.DoesNotExist:
             ae_title = 'DRAW_SCU'
+            connection_timeout = 15
             logger.warning("DicomServerConfig not found, using default AE title: DRAW_SCU")
         
         self._ae = AE(ae_title=ae_title)
+        # pynetdicom 3.x defaults connection_timeout to None (no TCP connect
+        # timeout). Cap it so an unreachable remote node fails fast rather
+        # than hanging an outbound Q/R job indefinitely.
+        self._ae.connection_timeout = connection_timeout
         
         # Define transfer syntaxes to use for all presentation contexts
         # Use standard uncompressed transfer syntaxes for Q/R operations

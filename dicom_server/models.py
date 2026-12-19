@@ -140,6 +140,17 @@ class DicomServerConfig(models.Model):
         validators=[MinValueValidator(5), MaxValueValidator(300)],
         help_text="DIMSE (DICOM Message Service Element) timeout in seconds (default: 30)."
     )
+    connection_timeout = models.IntegerField(
+        default=15,
+        validators=[MinValueValidator(2), MaxValueValidator(300)],
+        help_text=(
+            "TCP connection timeout in seconds for outbound associations "
+            "(C-MOVE pushes, C-STORE sends, outbound Q/R). pynetdicom's "
+            "default is no timeout, which lets an unreachable destination "
+            "hang a C-MOVE indefinitely instead of failing with a "
+            "rejection. Default: 15."
+        )
+    )
     
     # Storage Configuration
     # Note: This field is automatically populated from SystemConfiguration.folder_configuration at runtime
