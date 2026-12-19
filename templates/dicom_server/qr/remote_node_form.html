@@ -393,12 +393,27 @@ document.addEventListener('DOMContentLoaded', function() {
     const pidReplacementInput = document.getElementById('id_patient_id_replacement');
     const pidPreviewOut = document.getElementById('pidPreviewOut');
     if (pidSampleInput && pidPreviewOut) {
+        // Convert a Python re.sub-style replacement template (\1, \g<name>)
+        // into JavaScript String.replace syntax ($1, $<name>). Literal text
+        // passes through unchanged. Uses explicit parsing (not chained
+        // String.replace) because $-escapes in replacement strings are a
+        // classic trap: '$$1' is a literal "\u00241", NOT "\u0024" + group 1.
         function pyReplacementToJs(py) {
-            // \\ (literal backslash) -> placeholder, then \N -> $N, then restore
-            return py
-                .replace(/\\\\/g, '\u0000')
-                .replace(/\\(\d)/g, '$$1')
-                .replace(/\u0000/g, '\\');
+            const re = /\\\\|\\g<(\w+)>|\\(\d+)/g;
+            let out = '', last = 0, m;
+            while ((m = re.exec(py)) !== null) {
+                out += py.slice(last, m.index);
+                if (m[0] === '\\\\') {
+                    out += '\\';                                  // escaped backslash -> literal backslash
+                } else if (m[1] !== undefined) {
+                    // \g<1> -> $1 (numeric form); \g<name> -> $<name>
+                    out += /^\d+$/.test(m[1]) ? '$' + m[1] : '$<' + m[1] + '>';
+                } else {
+                    out += '$' + m[2];                             // \N -> $N
+                }
+                last = m.index + m[0].length;
+            }
+            return out + py.slice(last);
         }
         function updatePidPreview() {
             const pattern = pidPatternInput ? pidPatternInput.value : '';
@@ -420,7 +435,30 @@ document.addEventListener('DOMContentLoaded', function() {
                 const re = new RegExp('^(?:' + pattern + ')$');
                 const m = sample.match(re);
                 if (!m) {
-                    pidPreviewOut.textContent = 'No match — this sample would be rejected (the pattern must fully match the Patient ID).';
+                    // Diagnose the common silent-killer: hidden/non-ASCII
+                    // characters (no-break spaces, zero-width chars, full-width
+                    // digits, ...) that sneak in when text is pasted. These are
+                    // invisible in the input box but make fullmatch fail — and
+                    // would make the real C-STORE push reject the file too.
+                    let msg = 'No match — this sample would be rejected (the pattern must fully match the Patient ID).';
+                    const suspectsOf = function (s, label) {
+                        const suspects = [];
+                        for (let i = 0; i < s.length; i++) {
+                            const code = s.charCodeAt(i);
+                            if (code < 0x20 || code > 0x7E) {
+                                suspects.push(label + ' U+' + code.toString(16).toUpperCase().padStart(4, '0') + ' at position ' + i);
+                            }
+                        }
+                        return suspects;
+                    };
+                    const suspects = suspectsOf(sample, 'sample')
+                        .concat(suspectsOf(pattern, 'pattern'));
+                    if (suspects.length) {
+                        msg += ' Hidden/non-ASCII character detected: ' + suspects.join(', ') + '. Retype the text manually (pasting from some apps inserts invisible characters).';
+                    } else {
+                        msg += ' Check that the pattern describes the whole ID, character for character.';
+                    }
+                    pidPreviewOut.textContent = msg;
                     return;
                 }
                 const out = sample.replace(re, pyReplacementToJs(replacement));

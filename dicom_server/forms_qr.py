@@ -31,6 +31,8 @@ class RemoteDicomNodeForm(forms.ModelForm):
             'is_primary_export_destination',
             'is_fallback_export_destination',
             'fallback_export_destination_priority',
+            'patient_id_pattern',
+            'patient_id_replacement',
             'description',
         ]
         widgets = {
@@ -45,6 +47,8 @@ class RemoteDicomNodeForm(forms.ModelForm):
             'max_pdu_size': forms.NumberInput(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent'}),
             'move_destination_ae': forms.TextInput(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent', 'placeholder': 'Leave empty to use local AE title'}),
             'fallback_export_destination_priority': forms.NumberInput(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent', 'placeholder': '1 (lower = higher priority)', 'min': '1'}),
+            'patient_id_pattern': forms.TextInput(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm', 'placeholder': 'e.g. MR/(\\d{2})/(\\d+)'}),
+            'patient_id_replacement': forms.TextInput(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm', 'placeholder': 'e.g. \\1_\\2'}),
             'description': forms.Textarea(attrs={'class': 'w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent', 'rows': 3}),
             'allow_incoming': forms.CheckboxInput(attrs={'class': 'w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500'}),
             'supports_c_find': forms.CheckboxInput(attrs={'class': 'w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500'}),
@@ -55,7 +59,7 @@ class RemoteDicomNodeForm(forms.ModelForm):
             'is_primary_export_destination': forms.CheckboxInput(attrs={'class': 'w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500'}),
             'is_fallback_export_destination': forms.CheckboxInput(attrs={'class': 'w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500'}),
         }
-    
+        
     def clean_incoming_ae_title(self):
         """Clean and normalize incoming AE Title: strip whitespace and convert to uppercase."""
         ae_title = self.cleaned_data.get('incoming_ae_title', '')
@@ -69,6 +73,16 @@ class RemoteDicomNodeForm(forms.ModelForm):
         if ae_title:
             ae_title = ae_title.strip().upper()
         return ae_title
+    
+    def clean_patient_id_pattern(self):
+        """Strip surrounding whitespace from the Patient ID pattern."""
+        pattern = self.cleaned_data.get('patient_id_pattern', '') or ''
+        return pattern.strip()
+    
+    def clean_patient_id_replacement(self):
+        """Strip surrounding whitespace from the Patient ID replacement template."""
+        replacement = self.cleaned_data.get('patient_id_replacement', '') or ''
+        return replacement.strip()
     
     def clean(self):
         """Validate that at least one capability is configured and required fields are present."""
@@ -96,6 +110,16 @@ class RemoteDicomNodeForm(forms.ModelForm):
                 raise forms.ValidationError("Port is required for Query/Retrieve operations.")
             if not cleaned_data.get('outgoing_ae_title'):
                 raise forms.ValidationError("Outgoing AE Title is required for Query/Retrieve operations.")
+        
+        # The optional Patient ID normalization pair must be set together.
+        # (The model clean() additionally validates the regex itself.)
+        pattern = (cleaned_data.get('patient_id_pattern') or '').strip()
+        replacement = (cleaned_data.get('patient_id_replacement') or '').strip()
+        if bool(pattern) != bool(replacement):
+            self.add_error('patient_id_pattern',
+                           'The Patient ID pattern and replacement must both be provided or both left empty.')
+            self.add_error('patient_id_replacement',
+                           'The Patient ID pattern and replacement must both be provided or both left empty.')
         
         return cleaned_data
 

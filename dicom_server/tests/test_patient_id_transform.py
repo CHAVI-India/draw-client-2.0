@@ -18,8 +18,10 @@ import tempfile
 from types import SimpleNamespace
 from unittest import mock
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
 
 from pynetdicom import AE, evt
 from pydicom import Dataset, FileDataset, FileMetaDataset, dcmread
@@ -30,7 +32,8 @@ from dicom_server.cstore_push_service import (
     _build_patient_id_transform,
     send_dicom_files_to_node,
 )
-from dicom_server.forms import RemoteDicomNodeForm
+from dicom_server.forms import RemoteDicomNodeForm as LegacyNodeForm
+from dicom_server.forms_qr import RemoteDicomNodeForm as QrNodeForm
 from dicom_server.models import DicomServerConfig, RemoteDicomNode
 from dicom_server.patient_id_transform import (
     PatientIdTransform,
@@ -240,51 +243,158 @@ class RemoteDicomNodePatientIdCleanTests(TestCase):
 # ---------------------------------------------------------------------------
 
 class RemoteDicomNodeFormPatientIdTests(TestCase):
+    """
+    Both RemoteDicomNodeForm classes carry the patient ID fields:
+      * forms_qr.RemoteDicomNodeForm — the LIVE form used by the QR views
+        (/dicom-server/qr/nodes/add/ and /edit/)
+      * forms.RemoteDicomNodeForm — the legacy duplicate (kept in sync)
+    """
+    NODE_FORMS = [QrNodeForm, LegacyNodeForm]
+
     BASE_DATA = {
         'name': 'FormNode',
         'host': '127.0.0.1',
         'port': '11112',
         'incoming_ae_title': 'TARGET_AE',
+        'allow_incoming': 'on',
         'timeout': '30',
         'max_pdu_size': '16384',
         'is_export_destination': 'on',
         'is_primary_export_destination': 'on',
     }
 
+    def _node_form(self, form_cls, **extra):
+        return form_cls(dict(self.BASE_DATA, **extra))
+
+    def test_live_form_contains_patient_id_fields(self):
+        """The fields must exist on the form classes (not just the model)."""
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                self.assertIn('patient_id_pattern', form_cls.Meta.fields)
+                self.assertIn('patient_id_replacement', form_cls.Meta.fields)
+
     def test_valid_pair_is_accepted_and_stripped(self):
-        data = dict(self.BASE_DATA,
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                form = self._node_form(
+                    form_cls,
+                    name=f'FormNode-{id(form_cls)}',
                     patient_id_pattern=f'  {HOSPITAL_PATTERN}  ',
                     patient_id_replacement=f'  {HOSPITAL_REPLACEMENT}  ')
-        form = RemoteDicomNodeForm(data)
-        self.assertTrue(form.is_valid(), form.errors)
-        instance = form.save()
-        self.assertEqual(instance.patient_id_pattern, HOSPITAL_PATTERN)
-        self.assertEqual(instance.patient_id_replacement, HOSPITAL_REPLACEMENT)
+                self.assertTrue(form.is_valid(), form.errors)
+                instance = form.save()
+                self.assertEqual(instance.patient_id_pattern, HOSPITAL_PATTERN)
+                self.assertEqual(instance.patient_id_replacement, HOSPITAL_REPLACEMENT)
+                instance.delete()
 
     def test_pattern_only_is_rejected(self):
-        form = RemoteDicomNodeForm(dict(self.BASE_DATA,
-                                        patient_id_pattern=HOSPITAL_PATTERN))
-        self.assertFalse(form.is_valid())
-        self.assertIn('patient_id_replacement', form.errors)
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                form = self._node_form(form_cls, patient_id_pattern=HOSPITAL_PATTERN)
+                self.assertFalse(form.is_valid())
+                self.assertIn('patient_id_replacement', form.errors)
 
     def test_replacement_only_is_rejected(self):
-        form = RemoteDicomNodeForm(dict(self.BASE_DATA,
-                                        patient_id_replacement=HOSPITAL_REPLACEMENT))
-        self.assertFalse(form.is_valid())
-        self.assertIn('patient_id_pattern', form.errors)
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                form = self._node_form(form_cls, patient_id_replacement=HOSPITAL_REPLACEMENT)
+                self.assertFalse(form.is_valid())
+                self.assertIn('patient_id_pattern', form.errors)
 
     def test_invalid_regex_rejected(self):
-        form = RemoteDicomNodeForm(dict(self.BASE_DATA,
-                                        patient_id_pattern='MR/(',
-                                        patient_id_replacement='x'))
-        self.assertFalse(form.is_valid())
-        self.assertIn('patient_id_pattern', form.errors)
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                form = self._node_form(form_cls, patient_id_pattern='MR/(',
+                                       patient_id_replacement='x')
+                self.assertFalse(form.is_valid())
+                self.assertIn('patient_id_pattern', form.errors)
 
     def test_blank_fields_are_fine(self):
-        form = RemoteDicomNodeForm(dict(self.BASE_DATA,
-                                        patient_id_pattern='',
-                                        patient_id_replacement=''))
-        self.assertTrue(form.is_valid(), form.errors)
+        for form_cls in self.NODE_FORMS:
+            with self.subTest(form=form_cls):
+                form = self._node_form(form_cls, patient_id_pattern='',
+                                       patient_id_replacement='')
+                self.assertTrue(form.is_valid(), form.errors)
+
+
+# ---------------------------------------------------------------------------
+# View-level regression: the rendered add/edit pages must actually contain the
+# two inputs (guards against the fields being added to the wrong form class —
+# Django templates silently render empty for unknown form fields).
+# ---------------------------------------------------------------------------
+
+class PatientIdNodeFormPageTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.user = User.objects.create_user(username='pid', password='x')
+        cls.node = RemoteDicomNode.objects.create(
+            name='PidNode', host='127.0.0.1', port=11112,
+            incoming_ae_title='TARGET_AE', allow_incoming=True)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def _assert_inputs_present(self, response, label):
+        html = response.content.decode()
+        self.assertIn('id="id_patient_id_pattern"', html, f'{label}: pattern input missing')
+        self.assertIn('id="id_patient_id_replacement"', html, f'{label}: replacement input missing')
+        self.assertIn('id="pidSampleInput"', html, f'{label}: preview sample input missing')
+        self.assertIn('id="pidPreviewOut"', html, f'{label}: preview output missing')
+
+    def test_add_page_renders_patient_id_inputs(self):
+        r = self.client.get(reverse('dicom_server:remote_node_add'))
+        self.assertEqual(r.status_code, 200)
+        self._assert_inputs_present(r, 'add page')
+
+    def test_edit_page_renders_patient_id_inputs(self):
+        r = self.client.get(reverse('dicom_server:remote_node_edit',
+                                    kwargs={'node_id': self.node.pk}))
+        self.assertEqual(r.status_code, 200)
+        self._assert_inputs_present(r, 'edit page')
+
+    def test_post_saves_patient_id_rule(self):
+        data = {
+            'name': 'PidNodeNew', 'host': '127.0.0.1', 'port': '11112',
+            'incoming_ae_title': 'TARGET_AE', 'allow_incoming': 'on',
+            'timeout': '30', 'max_pdu_size': '16384',
+            'is_export_destination': 'on', 'is_primary_export_destination': 'on',
+            'patient_id_pattern': HOSPITAL_PATTERN,
+            'patient_id_replacement': HOSPITAL_REPLACEMENT,
+            'description': '',
+        }
+        r = self.client.post(reverse('dicom_server:remote_node_add'), data)
+        self.assertEqual(r.status_code, 302, r.content)
+        node = RemoteDicomNode.objects.get(name='PidNodeNew')
+        self.assertEqual(node.patient_id_pattern, HOSPITAL_PATTERN)
+        self.assertEqual(node.patient_id_replacement, HOSPITAL_REPLACEMENT)
+
+
+class PatientIdPreviewJsTests(SimpleTestCase):
+    """
+    Regression guard for the browser-side preview converter (pyReplacementToJs
+    in remote_node_form.html).
+
+    The original implementation used ``.replace(/\\(\\d)/g, '$$1')``. In JS
+    ``String.replace``, the replacement string ``$$1`` means *literal '$' followed
+    by literal '1'* — NOT '$' + the captured digit. Every backreference therefore
+    became ``$1``, and the preview showed group 1's value for every group
+    (e.g. ``MR/35/000112 -> 35_35`` instead of ``35_000112``).
+
+    The fix parses the template explicitly; this test pins the fixed form in.
+    (The server-side behavior is unaffected — only the on-page preview was wrong.)
+    """
+
+    def test_preview_js_uses_explicit_parsing_not_broken_chained_replace(self):
+        from django.template.loader import get_template
+        src = get_template('dicom_server/qr/remote_node_form.html').template.source
+        # Buggy chained implementation must be gone:
+        self.assertNotIn(".replace(/\\\\(\\\\d)/g, '$$1')", src)
+        # Fixed explicit parser must be present:
+        self.assertIn('function pyReplacementToJs', src)
+        self.assertIn("'$' + m[2]", src)                    # \\N -> $N per match
+        self.assertIn("'$<' + m[1] + '>'", src)             # \\g<name> -> $<name>
+        self.assertIn("out += '\\\\'", src)                 # \\ backslash pair -> literal backslash
 
 
 # ---------------------------------------------------------------------------
