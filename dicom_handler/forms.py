@@ -677,3 +677,62 @@ class StructureMappingForm(forms.Form):
                 raise ValidationError('Color values must be integers')
         
         return color
+
+
+# ---------------------------------------------------------------------------
+# JSON import forms (Template / RuleGroup)
+# ---------------------------------------------------------------------------
+
+_JSON_FILE_ATTRS = {
+    'class': 'w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500',
+    'accept': '.json',
+}
+
+
+def _validate_json_file(upload, max_bytes, kind):
+    """Shared FileField validation: extension + size. (Depth/schema validation
+    happens later in serialization.JsonGuard / validators.)"""
+    import os
+
+    # Use only the basename for any display/log use.
+    base_name = os.path.basename(upload.name or '')
+    if not base_name.lower().endswith('.json'):
+        raise ValidationError('File must be a JSON file (.json extension)')
+    if upload.size > max_bytes:
+        raise ValidationError(
+            f'File too large ({upload.size:,} bytes); the limit for {kind} '
+            f'import is {max_bytes:,} bytes.'
+        )
+    return upload
+
+
+class RuleGroupJsonImportForm(forms.Form):
+    """Upload form for importing a RuleGroup (with rulesets and rules) from JSON."""
+
+    json_file = forms.FileField(
+        required=True,
+        widget=forms.FileInput(attrs=_JSON_FILE_ATTRS),
+        label='Rule Group JSON File',
+        help_text='Upload a .json file exported from another system (rulegroup, rulesets and rules).',
+    )
+
+    def clean_json_file(self):
+        from .serialization import MAX_RULEGROUP_BYTES
+
+        return _validate_json_file(self.cleaned_data['json_file'], MAX_RULEGROUP_BYTES, 'Rule Group')
+
+
+class TemplateJsonImportForm(forms.Form):
+    """Upload form for importing an AutosegmentationTemplate from JSON."""
+
+    json_file = forms.FileField(
+        required=True,
+        widget=forms.FileInput(attrs=_JSON_FILE_ATTRS),
+        label='Template JSON File',
+        help_text='Upload a .json file exported from another system (template, models, structures and pipeline).',
+    )
+
+    def clean_json_file(self):
+        from .serialization import MAX_TEMPLATE_BYTES
+
+        return _validate_json_file(self.cleaned_data['json_file'], MAX_TEMPLATE_BYTES, 'Template')

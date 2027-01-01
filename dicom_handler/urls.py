@@ -43,6 +43,13 @@ from .pipeline_builder_views import (
     template_pipeline_view,
     template_pipeline_save,
 )
+from .views_import_export import (
+    rulegroup_export_json,
+    rulegroup_import_json,
+    rulegroup_clone,
+    template_export_json,
+    template_import_json,
+)
 
 app_name = 'dicom_handler'
 
@@ -53,7 +60,9 @@ urlpatterns = [
     path('select-models/', views.select_models, name='select_models'),
     path('update-selections/', views.update_selections, name='update_selections'),
     path('templates/', views.template_list, name='template_list'),
+    path('templates/import-json/', template_import_json, name='template_import_json'),
     path('templates/<uuid:template_id>/', views.template_detail, name='template_detail'),
+    path('templates/<uuid:template_id>/export-json/', template_export_json, name='template_export_json'),
     path('templates/<uuid:template_id>/edit/', views.edit_template, name='edit_template'),
     path('templates/<uuid:template_id>/delete/', views.template_delete, name='template_delete'),
     path('templates/<uuid:template_id>/update/', views.update_template, name='update_template'),
@@ -69,8 +78,11 @@ urlpatterns = [
     
     # RuleGroup URLs
     path('rulegroups/create/', views.rulegroup_create, name='rulegroup_create'),
+    path('rulegroups/import-json/', rulegroup_import_json, name='rulegroup_import_json'),
     path('rulegroups/<uuid:rulegroup_id>/', views.rulegroup_detail, name='rulegroup_detail'),
     path('rulegroups/<uuid:rulegroup_id>/edit/', views.rulegroup_edit, name='rulegroup_edit'),
+    path('rulegroups/<uuid:rulegroup_id>/export-json/', rulegroup_export_json, name='rulegroup_export_json'),
+    path('rulegroups/<uuid:rulegroup_id>/clone/', rulegroup_clone, name='rulegroup_clone'),
     path('rulegroups/<uuid:rulegroup_id>/add-ruleset/', rulegroup_add_ruleset, name='rulegroup_add_ruleset'),
     
     # VR Validation AJAX URLs

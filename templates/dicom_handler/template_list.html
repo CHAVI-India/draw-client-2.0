@@ -13,12 +13,18 @@
                     <div>
                         <h1 class="text-2xl font-bold text-gray-900 mb-2">Autosegmentation Templates</h1>
                     </div>
-                    {% if perms.dicom_handler.add_autosegmentationtemplate %}
-                        <a href="{% url 'dicom_handler:create_template' %}" 
-                           class="px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-md hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 whitespace-nowrap">
-                            Create New Template
-                        </a>
-                    {% endif %}
+                    <div class="flex items-center space-x-3">
+                        {% if perms.dicom_handler.add_autosegmentationtemplate %}
+                            <a href="{% url 'dicom_handler:template_import_json' %}" 
+                               class="px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 whitespace-nowrap">
+                                Import Template (JSON)
+                            </a>
+                            <a href="{% url 'dicom_handler:create_template' %}" 
+                               class="px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-md hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 whitespace-nowrap">
+                                Create New Template
+                            </a>
+                        {% endif %}
+                    </div>
                 </div>
                 
                 <!-- Description Section -->

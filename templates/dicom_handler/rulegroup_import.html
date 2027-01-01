@@ -1,0 +1,148 @@
+{% extends 'base.html' %}
+
+{% block title %}Import Rule Group (JSON) - DRAW v2.0{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto">
+    <!-- Progress Steps -->
+    <div class="mb-8">
+        <div class="flex items-center justify-between">
+            <div class="flex-1">
+                <div class="flex items-center">
+                    <div class="flex items-center justify-center w-10 h-10 {% if confirm %}bg-green-500{% else %}bg-primary-600{% endif %} text-white rounded-full font-semibold">
+                        1
+                    </div>
+                    <div class="ml-4">
+                        <p class="text-sm font-medium {% if confirm %}text-green-600{% else %}text-primary-600{% endif %}">Step 1</p>
+                        <p class="text-xs text-gray-500">Upload & Validate</p>
+                    </div>
+                </div>
+            </div>
+            <div class="flex-1 border-t-2 {% if confirm %}border-green-500{% else %}border-gray-300{% endif %} mx-4"></div>
+            <div class="flex-1">
+                <div class="flex items-center">
+                    <div class="flex items-center justify-center w-10 h-10 {% if confirm %}bg-primary-600{% else %}bg-gray-300{% endif %} text-white rounded-full font-semibold">
+                        2
+                    </div>
+                    <div class="ml-4">
+                        <p class="text-sm font-medium {% if confirm %}text-primary-600{% else %}text-gray-500{% endif %}">Step 2</p>
+                        <p class="text-xs text-gray-500">Confirm Import</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Card -->
+    <div class="bg-white rounded-lg shadow-lg p-8">
+        <div class="mb-6">
+            <h1 class="text-2xl font-bold text-gray-900 mb-2">Import Rule Group</h1>
+            <p class="text-gray-600 text-sm">
+                Upload a JSON file exported from another system. It contains a rule group
+                with its rule sets and rules. The import always creates a <strong>new</strong> rule group —
+                existing data is never modified. Files are validated strictly (structure,
+                lengths, operators, and DICOM tag references) before anything is saved.
+            </p>
+        </div>
+
+        {% if confirm %}
+            <!-- Step 2: validation passed, show summary + confirm -->
+            <div class="bg-green-50 border border-green-200 rounded-md p-4 mb-6">
+                <p class="text-sm font-semibold text-green-800 mb-2">Validation passed — ready to import.</p>
+                <dl class="text-sm text-green-900 space-y-1">
+                    <div class="flex">
+                        <dt class="w-44 font-medium">Rule Group name:</dt>
+                        <dd>{{ summary.name }}</dd>
+                    </div>
+                    <div class="flex">
+                        <dt class="w-44 font-medium">Associated template:</dt>
+                        <dd>{% if summary.associated_template %}{{ summary.associated_template }}{% else %}none{% endif %}</dd>
+                    </div>
+                    <div class="flex">
+                        <dt class="w-44 font-medium">Rule Sets:</dt>
+                        <dd>{{ summary.ruleset_count }}</dd>
+                    </div>
+                    <div class="flex">
+                        <dt class="w-44 font-medium">Rules:</dt>
+                        <dd>{{ summary.rule_count }}</dd>
+                    </div>
+                </dl>
+            </div>
+
+            {% if issues %}
+            <div class="bg-yellow-50 border border-yellow-200 rounded-md p-4 mb-6">
+                <p class="text-sm font-semibold text-yellow-800 mb-2">Warnings</p>
+                <ul class="text-sm text-yellow-900 list-disc pl-5 space-y-1">
+                    {% for issue in issues %}
+                    <li><code class="text-xs">{{ issue.path }}</code> — {{ issue.message }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+
+            <form method="post" action="{% url 'dicom_handler:rulegroup_import_json' %}">
+                {% csrf_token %}
+                <input type="hidden" name="token" value="{{ token }}">
+                <div class="flex items-center space-x-3">
+                    <button type="submit"
+                            class="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500">
+                        Confirm Import
+                    </button>
+                    <a href="{% url 'dicom_handler:ruleset_list' %}"
+                       class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
+                        Cancel
+                    </a>
+                </div>
+            </form>
+        {% else %}
+            <!-- Step 1: upload form -->
+            {% if issues %}
+            <div class="bg-red-50 border border-red-200 rounded-md p-4 mb-6">
+                <p class="text-sm font-semibold text-red-800 mb-2">
+                    The file was rejected — {{ issues|length }} validation error{{ issues|length|pluralize }} found:
+                </p>
+                <ul class="text-sm text-red-900 list-disc pl-5 space-y-1">
+                    {% for issue in issues %}
+                    <li><code class="text-xs">{{ issue.path }}</code> — {{ issue.message }}</li>
+                    {% endfor %}
+                </ul>
+                <p class="text-xs text-red-700 mt-3">Nothing was imported. Fix the file and try again.</p>
+            </div>
+            {% endif %}
+
+            <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                {{ form.json_file.errors }}
+                <div class="mb-4">
+                    <label for="{{ form.json_file.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">
+                        {{ form.json_file.label }}
+                    </label>
+                    {{ form.json_file }}
+                    <p class="mt-1 text-xs text-gray-500">{{ form.json_file.help_text }}</p>
+                </div>
+                <div class="flex items-center space-x-3">
+                    <button type="submit"
+                            class="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500">
+                        Validate File
+                    </button>
+                    <a href="{% url 'dicom_handler:ruleset_list' %}"
+                       class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
+                        Cancel
+                    </a>
+                </div>
+            </form>
+
+            <div class="mt-8 pt-6 border-t border-gray-200">
+                <p class="text-xs text-gray-500 mb-2">Don't have a file? Export one from any existing rule group — the
+                    <strong>Export</strong> button on each rule group (or its detail page) downloads the current JSON format.</p>
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="mt-6">
+        <a href="{% url 'dicom_handler:ruleset_list' %}" class="inline-flex items-center text-sm text-primary-600 hover:text-primary-800">
+            &larr; Back to Rule Groups
+        </a>
+    </div>
+</div>
+{% endblock %}
