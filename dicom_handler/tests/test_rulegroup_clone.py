@@ -46,7 +46,9 @@ class RuleGroupCloneViewTest(TestCase):
         self.assertEqual(Rule.objects.count(), before_rule + 2)
 
         self.assertEqual(clone.rulegroup_name, "Source RG (copy)")
-        self.assertEqual(clone.associated_autosegmentation_template_id, self.template.id)
+        # template association must NOT be copied (two rulegroups matching the
+        # same template would break rule-group based template matching)
+        self.assertIsNone(clone.associated_autosegmentation_template)
         self.assertNotEqual(clone.id, self.rg.id)
 
         # redirect to the clone's detail page
@@ -69,6 +71,33 @@ class RuleGroupCloneViewTest(TestCase):
 
         # original untouched
         self.assertEqual(RuleSet.objects.filter(rulegroup=self.rg).count(), 2)
+
+    def test_clone_does_not_duplicate_template_association(self):
+        """Matching resolves the template from the RuleGroup FK, so a clone of
+        an associated rulegroup must stay unassociated (ruleset-level links
+        are preserved, since the matcher does not use them)."""
+        clone = RuleGroup.objects.exclude(id=self.rg.id).first()
+        self.assertIsNone(clone)
+        self.client.post(self.url)
+
+        clone = RuleGroup.objects.exclude(id=self.rg.id).get()
+        self.assertIsNone(clone.associated_autosegmentation_template)
+        self.assertEqual(
+            RuleGroup.objects.filter(associated_autosegmentation_template=self.template).count(),
+            1,
+        )
+        # ruleset-level associations are preserved exactly as in the source
+        source_rss = {
+            rs.ruleset_name: rs.associated_autosegmentation_template_id
+            for rs in RuleSet.objects.filter(rulegroup=self.rg)
+        }
+        for rs in RuleSet.objects.filter(rulegroup=clone):
+            self.assertEqual(rs.associated_autosegmentation_template_id, source_rss[rs.ruleset_name])
+        # and the source rulegroup's own association is unchanged
+        self.assertEqual(
+            RuleGroup.objects.get(id=self.rg.id).associated_autosegmentation_template_id,
+            self.template.id,
+        )
 
     def test_clone_requires_permission(self):
         from .ie_fixtures import make_user

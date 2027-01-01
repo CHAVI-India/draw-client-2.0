@@ -160,9 +160,14 @@ def rulegroup_clone(request, rulegroup_id):
 
     try:
         with transaction.atomic():
+            # The template association is intentionally NOT copied: rule-group
+            # based matching resolves the template from the RuleGroup's
+            # associated_autosegmentation_template, and a second rule group
+            # linked to the same template would make the same template match
+            # twice. The clone starts unlinked and gets associated on purpose.
             clone = RuleGroup.objects.create(
                 rulegroup_name=source.rulegroup_name + " (copy)",
-                associated_autosegmentation_template=source.associated_autosegmentation_template,
+                associated_autosegmentation_template=None,
             )
             for ruleset in RuleSet.objects.filter(rulegroup=source).order_by("rulset_order"):
                 new_ruleset = RuleSet.objects.create(
@@ -189,7 +194,9 @@ def rulegroup_clone(request, rulegroup_id):
         return redirect("dicom_handler:rulegroup_detail", rulegroup_id=source.id)
 
     messages.success(
-        request, f'Cloned "{source.rulegroup_name}" as "{clone.rulegroup_name}". Edit the copy as needed.'
+        request,
+        f'Cloned "{source.rulegroup_name}" as "{clone.rulegroup_name}". '
+        "The template association was not copied — assign a template to the clone as needed.",
     )
     return redirect("dicom_handler:rulegroup_detail", rulegroup_id=clone.id)
 
